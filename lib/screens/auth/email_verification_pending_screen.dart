@@ -345,7 +345,7 @@ class _EmailVerificationPendingScreenState
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.mark_email_read_outlined,
                     size: 100,
                     color: AppColors.point,

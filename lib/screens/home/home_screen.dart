@@ -128,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(Icons.campaign, color: AppColors.point),
                     SizedBox(width: 8),
@@ -145,7 +145,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: () => setState(() => _isExpanded = !_isExpanded),
                   child: Text(
                     _isExpanded ? '閉じる' : 'もっと見る',
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: AppColors.point,
                       fontWeight: FontWeight.bold,
                     ),
@@ -158,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 5),
 
             // --- ご意見フォーム ---
-            const Row(
+            Row(
               children: [
                 Icon(Icons.rate_review, color: AppColors.point),
                 SizedBox(width: 8),
@@ -259,7 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
-        leading: const Icon(Icons.info_outline, color: AppColors.point),
+        leading: Icon(Icons.info_outline, color: AppColors.point),
         title: Text(
           title,
           style: const TextStyle(fontSize: 14),
@@ -343,7 +343,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.point,
-                  side: const BorderSide(color: AppColors.point),
+                  side: BorderSide(color: AppColors.point),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -683,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.favorite_rounded, color: AppColors.pink, size: 36),
+          Icon(Icons.favorite_rounded, color: AppColors.pink, size: 36),
           const SizedBox(width: 16),
           const Expanded(
             child: Column(
@@ -906,7 +906,7 @@ class _InviteSheetState extends State<_InviteSheet> {
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          const Icon(Icons.card_giftcard, color: AppColors.point, size: 48),
+          Icon(Icons.card_giftcard, color: AppColors.point, size: 48),
           const SizedBox(height: 16),
           const Text(
             '友達招待特典',
@@ -923,7 +923,7 @@ class _InviteSheetState extends State<_InviteSheet> {
               color: AppColors.point.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(15),
             ),
-            child: const Column(
+            child: Column(
               children: [
                 Text(
                   '🎁 1ヶ月プレミアム体験プレゼント',
@@ -1005,7 +1005,7 @@ class _InviteSheetState extends State<_InviteSheet> {
                       children: [
                         Text(
                           code,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 4,

@@ -18,6 +18,7 @@ import {
   onDocumentCreated,
   onDocumentUpdated,
   onDocumentWritten,
+  onDocumentDeleted,
 } from "firebase-functions/v2/firestore";
 import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -36,11 +37,11 @@ const REQUIRED_MESSAGES = 4; // 友達申請に必要な「お互いの送信数
 const FOOTPRINT_THROTTLE_MS = 10 * 60 * 1000; // 同じ相手への足跡は10分に1回まで更新
 
 // プランごとに「モザイクにする」対象
-// 💡 料金プラン（2026年11月改定）
+// 💡 料金プラン（2026年11月26日改定）
 //   free     … 0円   ：トーク開始 月5人。足跡・いいねはモザイク
 //   light    … 250円 ：トーク開始 月15人。足跡・いいねした人を見られる
-//   standard … 480円 ：トーク開始 月40人。足跡・いいねした人を見られる
-//   premium  … 980円 ：トーク開始 無制限。足跡・いいね ＋ 検索でプロフィール優先表示
+//   premium  … 480円 ：トーク開始 無制限。足跡・いいね ＋ 検索でプロフィール優先表示
+//   ※ standard（旧480円・月40人）は廃止。もし残っていればプレミアムと同じ扱い（無制限）
 const LOCKED_PLANS: Record<"likedBy" | "footprints", string[]> = {
   likedBy: ["free"],
   footprints: ["free"],
@@ -319,6 +320,105 @@ export const onUserProfileModeration = onDocumentWritten("users/{uid}", async (e
     logger.error("profile moderation flag failed", { uid: event.params.uid, e });
   }
 });
+
+
+// ---------------------------------------------------------------------------
+// 広場（掲示板）
+//  ・コメントが増えたら・消えたら、話題の commentCount を数え直す
+//    （アプリからは数字を書き換えられないので、ごまかしができない）
+//  ・話題が消えたら、その下のコメントもまとめて消す
+//  ・恋愛・出会い目的の言葉（すき間をあけた書き方など）を見つけたら運営に知らせる
+// ---------------------------------------------------------------------------
+export const onBoardCommentCreated = onDocumentCreated(
+  "board_threads/{threadId}/board_comments/{commentId}",
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const { threadId, commentId } = event.params;
+    const threadRef = db.collection("board_threads").doc(threadId);
+
+    try {
+      await threadRef.update({
+        commentCount: FieldValue.increment(1),
+        lastCommentAt: FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      // 話題が先に消されていた場合など。コメントだけ残らないように消す
+      logger.warn("board: thread missing for comment", { threadId, commentId, e: String(e) });
+      await snap.ref.delete().catch(() => undefined);
+      return;
+    }
+
+    const text = snap.get("text");
+    if (typeof text === "string") {
+      const strong = findWords(text, NG_STRONG_N, NG_STRONG);
+      if (strong.length > 0) {
+        await writeFlag(`board_comment_${threadId}_${commentId}`, {
+          type: "board_comment",
+          userId: snap.get("authorId"),
+          threadId,
+          commentId,
+          level: "high",
+          words: strong,
+          text: text.slice(0, 300),
+          createdAt: FieldValue.serverTimestamp(),
+        }).catch((e) => logger.error("board flag failed", { e: String(e) }));
+      }
+    }
+  },
+);
+
+export const onBoardCommentDeleted = onDocumentDeleted(
+  "board_threads/{threadId}/board_comments/{commentId}",
+  async (event) => {
+    const threadRef = db.collection("board_threads").doc(event.params.threadId);
+    try {
+      await db.runTransaction(async (tx) => {
+        const t = await tx.get(threadRef);
+        if (!t.exists) return; // 話題ごと消えた場合は何もしない
+        const n = t.get("commentCount");
+        tx.update(threadRef, { commentCount: Math.max(0, (typeof n === "number" ? n : 0) - 1) });
+      });
+    } catch (e) {
+      logger.error("board: decrement failed", { e: String(e) });
+    }
+  },
+);
+
+export const onBoardThreadCreated = onDocumentCreated(
+  "board_threads/{threadId}",
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const title = snap.get("title");
+    if (typeof title !== "string") return;
+    const strong = findWords(title, NG_STRONG_N, NG_STRONG);
+    const soft = findWords(title, NG_SOFT_N, NG_SOFT);
+    if (strong.length === 0 && soft.length === 0) return;
+    await writeFlag(`board_thread_${event.params.threadId}`, {
+      type: "board_thread",
+      userId: snap.get("authorId"),
+      threadId: event.params.threadId,
+      level: strong.length > 0 ? "high" : "check",
+      words: [...strong, ...soft],
+      text: title.slice(0, 300),
+      createdAt: FieldValue.serverTimestamp(),
+    }).catch((e) => logger.error("board flag failed", { e: String(e) }));
+  },
+);
+
+export const onBoardThreadDeleted = onDocumentDeleted(
+  "board_threads/{threadId}",
+  async (event) => {
+    const ref = db.collection("board_threads").doc(event.params.threadId);
+    try {
+      // 話題のドキュメントはもう無いので、残ったコメントだけを消す
+      await db.recursiveDelete(ref.collection("board_comments"));
+    } catch (e) {
+      logger.error("board: cleanup failed", { threadId: event.params.threadId, e: String(e) });
+    }
+  },
+);
 
 export const onMessageCreated = onDocumentCreated(
   "chat_rooms/{roomId}/messages/{messageId}",
@@ -613,7 +713,7 @@ export const unblockUser = onCall(OPTS, async (req) => {
 //    （以前は自分の users ドキュメントにあり、自分で0に戻せば上限を無視できた）
 // ---------------------------------------------------------------------------
 // 💡 月に新しくトークを始められる人数（ここにないプラン＝premium は無制限）
-const TALK_LIMITS: Record<string, number> = { free: 5, light: 15, standard: 40 };
+const TALK_LIMITS: Record<string, number> = { free: 5, light: 15 };
 
 function talkLimitOf(plan: unknown): number | null {
   const p = typeof plan === "string" ? plan : "free";
@@ -822,6 +922,34 @@ export const deleteAccount = onCall(
         if (snap.empty) break;
         for (const doc of snap.docs) writer.delete(doc.ref);
         await writer.flush();
+      }
+    });
+
+    // 2-3. 広場：自分が書いたコメントと、自分が作った話題（ついたコメントごと）を消す
+    await safeStep("広場のコメント", uid, async () => {
+      for (let round = 0; round < 1000; round++) {
+        const snap = await db
+          .collectionGroup("board_comments")
+          .where("authorId", "==", uid)
+          .select()
+          .limit(BATCH_LIMIT)
+          .get();
+        if (snap.empty) break;
+        for (const doc of snap.docs) writer.delete(doc.ref);
+        await writer.flush();
+      }
+    });
+    await safeStep("広場の話題", uid, async () => {
+      for (let round = 0; round < 1000; round++) {
+        const snap = await db
+          .collection("board_threads")
+          .where("authorId", "==", uid)
+          .select()
+          .limit(50)
+          .get();
+        if (snap.empty) break;
+        // recursiveDelete：話題と、その下のコメントをまとめて消す
+        for (const doc of snap.docs) await db.recursiveDelete(doc.ref);
       }
     });
 
@@ -1053,6 +1181,142 @@ export const submitVerification = onCall(OPTS, async (req) => {
   return { status: "pending" };
 });
 
+
+// ===========================================================================
+// 身分証画像の自動削除
+//
+//  ・運営が年齢確認の結果（承認 verified／非承認 rejected）を users.ageVerified に
+//    書き込んだ瞬間に、Storage の身分証画像を削除する
+//  ・あわせて、画像を開くためのリンク（ageVerifiedReviewUrl・reviewUrl）も消す
+//  ・念のため1日1回、消し忘れた画像がないか見回りをする（下の cleanupVerificationImages）
+//
+// 💡 なぜ消すのか
+//    身分証は、生年月日・住所・顔写真が入った、いちばん大切な個人情報。
+//    確認が終わったら持っておく必要がないので、すぐに消すのが一番安全
+//    （もし情報が漏れる事故が起きても、手元になければ漏れようがない）。
+//
+// ⚠️ 運営の注意
+//    「承認」「非承認」を書き込むと、その瞬間に画像は消えて見られなくなる。
+//    必ず画像を確認し終わってから、ageVerified を書き換えること。
+// ===========================================================================
+const VERIFICATION_PREFIX = "user_verifications/";
+
+async function deleteVerificationImage(uid: string, result: string): Promise<void> {
+  const bucket = getStorage().bucket(STORAGE_BUCKET);
+  // フォルダごと消す（再提出で名前が違うファイルが残っていても全部消える）
+  await bucket.deleteFiles({ prefix: `${VERIFICATION_PREFIX}${uid}/`, force: true });
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.set(
+    db.collection("verification_requests").doc(uid),
+    {
+      status: result,
+      reviewedAt: now,
+      imageDeletedAt: now,
+      reviewUrl: FieldValue.delete(),
+      imagePath: FieldValue.delete(),
+    },
+    { merge: true },
+  );
+  // 💡 ageVerified は変えない（変えるとこの処理がもう一度動いてしまうため）
+  batch.set(
+    userRef(uid),
+    { ageVerifiedReviewUrl: FieldValue.delete() },
+    { merge: true },
+  );
+  await batch.commit();
+}
+
+export const onVerificationReviewed = onDocumentUpdated("users/{uid}", async (event) => {
+  const before = event.data?.before.get("ageVerified");
+  const after = event.data?.after.get("ageVerified");
+  // 結果が「承認」か「非承認」に変わったときだけ動く
+  if (before === after) return;
+  if (after !== "verified" && after !== "rejected") return;
+
+  try {
+    await deleteVerificationImage(event.params.uid, after);
+    logger.info("身分証画像を削除しました", { uid: event.params.uid, result: after });
+  } catch (e) {
+    // 失敗しても、1日1回の見回りでもう一度消す
+    logger.error("身分証画像の削除に失敗（見回りで再実行します）", {
+      uid: event.params.uid,
+      error: String(e),
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 見回り（毎日 午前4時）：消し忘れた身分証画像を削除する
+//  ・年齢確認が終わっている人（承認・非承認）の画像
+//  ・退会した人の画像
+//  ・アップロードしたまま7日以上提出されていない画像
+//  ※ アップロード直後の画像（1時間以内）は、提出の途中かもしれないので消さない
+// ---------------------------------------------------------------------------
+const VERIFICATION_ABANDON_DAYS = 7;
+
+export const cleanupVerificationImages = onSchedule(
+  { schedule: "0 4 * * *", timeZone: "Asia/Tokyo", timeoutSeconds: 540 },
+  async () => {
+    const bucket = getStorage().bucket(STORAGE_BUCKET);
+    const now = Date.now();
+    let pageToken: string | undefined;
+    let deleted = 0;
+
+    for (let page = 0; page < 200; page++) {
+      const [files, next] = await bucket.getFiles({
+        prefix: VERIFICATION_PREFIX,
+        maxResults: 500,
+        autoPaginate: false,
+        pageToken,
+      });
+
+      // ユーザーごとにまとめる（user_verifications/{uid}/ファイル名）
+      const byUid = new Map<string, typeof files>();
+      for (const f of files) {
+        const uid = f.name.slice(VERIFICATION_PREFIX.length).split("/")[0];
+        if (!uid) continue;
+        const list = byUid.get(uid) ?? [];
+        list.push(f);
+        byUid.set(uid, list);
+      }
+
+      for (const [uid, list] of byUid) {
+        try {
+          const updatedMs = Math.max(
+            ...list.map((f) => Date.parse(String(f.metadata.updated ?? f.metadata.timeCreated ?? 0)) || 0),
+          );
+          const ageMs = now - updatedMs;
+          if (ageMs < 60 * 60 * 1000) continue; // 1時間以内は提出の途中かもしれない
+
+          const user = await userRef(uid).get();
+          const status = user.exists ? user.get("ageVerified") : "deleted";
+
+          const shouldDelete =
+            status === "verified" ||
+            status === "rejected" ||
+            status === "deleted" ||
+            (status !== "pending" && ageMs > VERIFICATION_ABANDON_DAYS * 24 * 60 * 60 * 1000);
+          if (!shouldDelete) continue;
+
+          if (user.exists && (status === "verified" || status === "rejected")) {
+            await deleteVerificationImage(uid, status);
+          } else {
+            await bucket.deleteFiles({ prefix: `${VERIFICATION_PREFIX}${uid}/`, force: true });
+          }
+          deleted++;
+        } catch (e) {
+          logger.error("見回り：身分証画像の削除に失敗", { uid, error: String(e) });
+        }
+      }
+
+      pageToken = (next as { pageToken?: string } | null)?.pageToken;
+      if (!pageToken) break;
+    }
+    logger.info("見回り：身分証画像の削除が終わりました", { deleted });
+  },
+);
 
 // ===========================================================================
 // 無料体験（新規登録のライト1ヶ月・友達招待のプレミアム1ヶ月）

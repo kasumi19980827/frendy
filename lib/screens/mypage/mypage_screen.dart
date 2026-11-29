@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/main.dart';
 import 'package:matching_app/screens/auth/identity_verification_screen.dart';
 import 'package:matching_app/screens/profile/profile_setup_screen.dart';
@@ -106,6 +107,12 @@ class _MypageScreenState extends State<MypageScreen> {
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.black87),
         actions: [
+          // 💡 着せ替え（紫・水色）を選ぶボタン
+          IconButton(
+            icon: Icon(Icons.palette_outlined, color: AppColors.point),
+            tooltip: '着せ替え',
+            onPressed: () => showColorStyleSheet(context),
+          ),
           IconButton(
             icon: const Icon(Icons.account_circle, color: Colors.black87),
             tooltip: 'プロフィールを編集',

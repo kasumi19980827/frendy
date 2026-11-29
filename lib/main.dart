@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/screens/auth/email_verification_pending_screen.dart';
 import 'package:matching_app/screens/auth/login_screen.dart';
+import 'package:matching_app/screens/board/board_screen.dart';
 import 'package:matching_app/screens/friends/friends_screen.dart';
 import 'package:matching_app/screens/home/home_screen.dart';
 import 'package:matching_app/screens/mypage/mypage_screen.dart';
@@ -66,11 +67,30 @@ void main() async {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
+  // 💡 ログイン状態の見張りは「1回だけ」作って使い回す。
+  //    色を切り替えて画面を描き直すたびに作り直すと、見張りがやり直しになり、
+  //    画面が点滅し続けてしまうため
+  static final Stream<User?> _authStream = FirebaseAuth.instance
+      .authStateChanges();
+
   @override
   Widget build(BuildContext context) {
+    // 💡 ユーザーが色（紫・水色）を切り替えたら、アプリ全体を描き直す
+    return ValueListenableBuilder<ColorStyle>(
+      valueListenable: ColorStyleController.instance,
+      builder: (context, style, _) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _rebuildAll(context),
+        );
+        return _buildApp();
+      },
+    );
+  }
+
+  Widget _buildApp() {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'frendy',
+      title: 'Frendy',
       scaffoldMessengerKey: scaffoldMessengerKey,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
@@ -85,7 +105,7 @@ class MyApp extends StatelessWidget {
         ),
       ),
       home: StreamBuilder<User?>(
-        stream: FirebaseAuth.instance.authStateChanges(),
+        stream: _authStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Scaffold(
@@ -112,6 +132,16 @@ class MyApp extends StatelessWidget {
   }
 }
 
+// 画面の中のすべての部品に「描き直して」と伝える（色を切り替えたときだけ使う）
+void _rebuildAll(BuildContext context) {
+  void rebuild(Element el) {
+    el.markNeedsBuild();
+    el.visitChildren(rebuild);
+  }
+
+  if (context.mounted) (context as Element).visitChildren(rebuild);
+}
+
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key});
 
@@ -127,13 +157,28 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
+    // 💡 保存してある色（紫・水色）を読み込む
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) ColorStyleController.instance.loadFor(uid);
     _pages = const [
       HomeScreen(),
       SearchScreen(),
+      BoardScreen(), // 広場
       MessageScreen(),
       FriendsScreen(),
       MypageScreen(),
     ];
+  }
+
+  @override
+  void dispose() {
+    // 💡 ログアウトしたら最初の色に戻す（画面の描き直しが終わってから）
+    Future.microtask(() {
+      if (FirebaseAuth.instance.currentUser == null) {
+        ColorStyleController.instance.reset();
+      }
+    });
+    super.dispose();
   }
 
   @override
@@ -149,6 +194,7 @@ class _MyHomePageState extends State<MyHomePage> {
         items: const [
           BottomNavigationBarItem(icon: _NavIcon(Icons.home), label: 'ホーム'),
           BottomNavigationBarItem(icon: _NavIcon(Icons.search), label: '探す'),
+          BottomNavigationBarItem(icon: _NavIcon(Icons.campaign), label: '広場'),
           // 💡 新しいメッセージ（未読）があると、アイコンの右上に赤い数字が出る
           BottomNavigationBarItem(
             icon: _NavIcon(Icons.forum, badge: _NavBadge.talk),

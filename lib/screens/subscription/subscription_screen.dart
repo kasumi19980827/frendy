@@ -56,10 +56,10 @@ class _Plan {
   final bool isPopular;
 }
 
-// 💡 料金プラン（2026年11月25日改定）
+// 💡 料金プラン（2026年11月26日改定：スタンダードを廃止、プレミアムを480円に）
 //    サーバー側の判定（index.ts の TALK_LIMITS と LOCKED_PLANS）、
 //    特商法表記・Frendyの説明・ヘルプと必ずそろえること
-const List<_Plan> _plans = [
+final List<_Plan> _plans = [
   _Plan(
     id: 'free',
     name: 'フリー',
@@ -79,22 +79,11 @@ const List<_Plan> _plans = [
     ],
   ),
   _Plan(
-    id: 'standard',
-    name: 'スタンダード',
-    price: 480,
-    color: Color(0xFF4CAF50),
-    isPopular: true,
-    features: [
-      _Feature('メッセージ最大40人／月', '最大40人の気になる相手と会話を始めることができます。'),
-      _Feature('足跡の表示', 'あなたのプロフィールを見た人がわかります。'),
-      _Feature('いいねされた人を見れる', 'あなたにいいねしたお相手を確認できます。'),
-    ],
-  ),
-  _Plan(
     id: 'premium',
     name: 'プレミアム',
-    price: 980,
+    price: 480,
     color: AppColors.point,
+    isPopular: true,
     features: [
       _Feature('メッセージ無制限', '人数の上限なく、気になる相手と会話を始められます。'),
       _Feature('足跡の表示', 'あなたのプロフィールを見た人がわかります。'),
@@ -105,7 +94,9 @@ const List<_Plan> _plans = [
 ];
 
 int _indexOfPlan(String id) {
-  final i = _plans.indexWhere((p) => p.id == id);
+  // 💡 廃止したスタンダード（旧プラン）の人は、プレミアムとして表示する
+  final planId = id == 'standard' ? 'premium' : id;
+  final i = _plans.indexWhere((p) => p.id == planId);
   return i >= 0 ? i : 0;
 }
 
@@ -253,7 +244,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           kDebugMode
               ? '有料プランの購入機能は準備中です。\n\n'
                     '【開発者向け】テストするときは、Firebase コンソールの users → 自分のID → plan を '
-                    'light / standard / premium に書き換えてください。'
+                    'light / premium に書き換えてください。'
               : '有料プランの購入機能は、ただいま準備中です。\n公開まで今しばらくお待ちください。',
           style: const TextStyle(height: 1.5),
         ),
@@ -643,13 +634,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       '「設定」アプリを開く',
       'いちばん上の「自分の名前」をタップ',
       '「サブスクリプション」をタップ',
-      '「frendy」を選び、「サブスクリプションをキャンセルする」をタップ',
+      '「Frendy」を選び、「サブスクリプションをキャンセルする」をタップ',
     ]);
     final android = steps('Android の場合', const [
       '「Google Play ストア」アプリを開く',
       '右上のプロフィールアイコンをタップ',
       '「お支払いと定期購入」→「定期購入」をタップ',
-      '「frendy」を選び、「定期購入を解約」をタップ',
+      '「Frendy」を選び、「定期購入を解約」をタップ',
     ]);
 
     return Container(

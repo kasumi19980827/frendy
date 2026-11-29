@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/constants/app_tags.dart';
@@ -304,20 +303,12 @@ class _SearchScreenState extends State<SearchScreen> {
     if (name.isEmpty || name == '名前未設定' || name == 'ユーザー') return '名前が未設定';
     if (_ageOf(d) <= 0) return '年齢が未設定';
     if (_firstImageUrl(d) == null) return '写真がない（または https 以外のURL）';
-    if (_str(d, 'hobby').isEmpty) return '「好きなこと・趣味」が未入力';
+    if (_str(d, 'hobby').isEmpty) return '「好きなこと」が未入力';
     return null;
   }
 
-  bool _isDisplayable(String id, Map<String, dynamic> d) {
-    final reason = _hiddenReason(id, d);
-    // 💡 開発中だけ、表示されない理由をログに出す（原因を調べやすくするため）
-    if (kDebugMode && reason != null && reason != '自分') {
-      debugPrint(
-        '検索で非表示: ${id.substring(0, id.length.clamp(0, 8))} 理由: $reason',
-      );
-    }
-    return reason == null;
-  }
+  bool _isDisplayable(String id, Map<String, dynamic> d) =>
+      _hiddenReason(id, d) == null;
 
   // 検索の対象にする項目
   static const List<String> _kSearchFields = [
@@ -445,9 +436,6 @@ class _SearchScreenState extends State<SearchScreen> {
             _matchesFilters(doc.data()))
           _Candidate(doc.id, doc.data()),
     ];
-    debugPrint(
-      '検索: 段階$phase で${snap.docs.length}人を読み込み、${result.length}人が条件に一致',
-    );
     return result;
   }
 
@@ -494,7 +482,6 @@ class _SearchScreenState extends State<SearchScreen> {
               _matchesFilters(doc.data()))
             _Candidate(doc.id, doc.data()),
       ];
-      debugPrint('検索: プレミアムを${snap.docs.length}人読み込み、${result.length}人が条件に一致');
       return result;
     } catch (e) {
       // 💡 プレミアムの読み込みに失敗しても、普通の検索結果は表示する
@@ -662,7 +649,12 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
               ),
               IconButton(
-                icon: Icon(_isTwoColumn ? Icons.view_agenda : Icons.grid_view),
+                // 💡 表示切り替えのマークは、塗りつぶしなし（線だけ）のアイコンにする
+                icon: Icon(
+                  _isTwoColumn
+                      ? Icons.view_agenda_outlined
+                      : Icons.grid_view_outlined,
+                ),
                 onPressed: () => setState(() => _isTwoColumn = !_isTwoColumn),
               ),
             ],
@@ -887,13 +879,13 @@ class _SearchScreenState extends State<SearchScreen> {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  _buildSectionTitle('好きなこと（趣味）'),
+                  _buildSectionTitle('好きなこと'),
                   _buildBodyText(hobby),
                   const SizedBox(height: 16),
-                  _buildSectionTitle('最近特にハマってること'),
+                  _buildSectionTitle('最近ハマっていること'),
                   _buildBodyText(recentInterest),
                   const SizedBox(height: 16),
-                  _buildSectionTitle('どんな友達を作りたい？'),
+                  _buildSectionTitle('どんな友達が欲しい？'),
                   _buildBodyText(target),
                 ],
               ),
@@ -923,11 +915,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final int ageNum = _ageOf(data);
     final String age = ageNum > 0 ? '$ageNum' : '--';
     final String location = _str(data, 'location', '未設定');
-    final String recentInterest = _str(
-      data,
-      'recentInterest',
-      '最近特にハマってることはまだありません。',
-    );
+    // 💡 2カラムのカードには「好きなこと」を表示する
+    final String hobby = _str(data, 'hobby', '好きなことはまだありません。');
     final String gender = _str(data, 'gender');
     final String? imageUrl = _firstImageUrl(data);
 
@@ -1032,7 +1021,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.location_on,
                           size: 14,
                           color: AppColors.point,
@@ -1051,7 +1040,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     const SizedBox(height: 8),
                     Flexible(
                       child: Text(
-                        recentInterest,
+                        hobby,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13, height: 1.3),
@@ -1089,7 +1078,7 @@ class _SearchScreenState extends State<SearchScreen> {
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 13,
           color: AppColors.point,
           fontWeight: FontWeight.bold,
@@ -1271,7 +1260,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         ),
                         Text(
                           '$_minAge歳 〜 $_maxAge歳',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: AppColors.point,
                           ),

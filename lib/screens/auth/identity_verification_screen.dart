@@ -369,9 +369,7 @@ class _IdentityVerificationScreenState
     if (_isLoading) return _buildLoadingView();
 
     if (_isStatusLoading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppColors.point),
-      );
+      return Center(child: CircularProgressIndicator(color: AppColors.point));
     }
 
     if (_statusLoadFailed) return _buildLoadErrorView();
@@ -399,7 +397,7 @@ class _IdentityVerificationScreenState
             ),
             const SizedBox(height: 10),
             const Text(
-              'frendyは、安心・安全な友達作りのコミュニティを維持するため、18歳未満の方の利用を制限しています。メッセージの送信には、身分証による年齢確認が必須となります。',
+              'Frendyは、安心・安全な友達作りのコミュニティを維持するため、18歳未満の方の利用を制限しています。メッセージの送信には、身分証による年齢確認が必須となります。',
               style: TextStyle(
                 fontSize: 14,
                 color: Colors.black54,
@@ -423,7 +421,7 @@ class _IdentityVerificationScreenState
             ],
             const SizedBox(height: 16),
             const Text(
-              '提出いただいた画像は年齢確認のみに使用し、運営の審査担当者以外が見ることはありません。退会時には完全に削除されます。',
+              '提出いただいた画像は年齢確認のみに使用し、運営の審査担当者以外が見ることはありません。確認が終わると、画像は自動で削除されます。',
               style: TextStyle(fontSize: 11, color: Colors.grey, height: 1.5),
             ),
           ],
@@ -805,7 +803,7 @@ class _IdentityVerificationScreenState
           const Text(
             'ご協力ありがとうございました！\n'
             '安心・安全なコミュニティ作りへのご協力に感謝いたします。\n\n'
-            'frendyのすべての機能をお楽しみください！',
+            'Frendyのすべての機能をお楽しみください！',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.6),
           ),

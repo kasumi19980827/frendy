@@ -103,14 +103,9 @@ const List<_Item> _plans = [
     '新しい相手とのトーク開始が月15人までになります。足跡をつけた相手と、いいねをくれた相手を確認できるようになります。',
   ),
   _Item(
-    Icons.diamond_outlined,
-    'スタンダードプラン（月額480円）',
-    'ライトプランの内容に加えて、新しい相手とのトーク開始が月40人までになります。',
-  ),
-  _Item(
     Icons.star_outline,
-    'プレミアムプラン（月額980円）',
-    '新しい相手とのトーク開始の上限がなくなります。さらに、「探す」の検索結果であなたのプロフィールが上位に表示されます。',
+    'プレミアムプラン（月額480円）',
+    'ライトプランの内容に加えて、新しい相手とのトーク開始の上限がなくなります（メッセージ無制限）。さらに、「探す」の検索結果であなたのプロフィールが上位に表示されます。',
   ),
   _Item(
     Icons.info_outline,
@@ -258,7 +253,7 @@ class _StepTile extends StatelessWidget {
             width: 30,
             height: 30,
             alignment: Alignment.center,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.point,
               shape: BoxShape.circle,
             ),

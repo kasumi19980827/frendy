@@ -307,7 +307,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         ),
         content: Text(
           '現在のプランでは、新しく話しかけられるのは月に$limit人までです。今月はすでに上限に達しています。\n\n'
-          '『ライトプラン』や『スタンダードプラン』に登録すると、月あたりの上限が増えたり、上限なしで会話できるようになります。',
+          '『ライトプラン』（月15人まで）や『プレミアムプラン』（上限なし）に登録すると、もっとたくさんの人と会話を始められます。',
           style: const TextStyle(
             fontSize: 14,
             height: 1.5,
@@ -586,7 +586,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                         memCacheHeight: cacheSize,
                         placeholder: (context, url) => Container(
                           color: Colors.grey[100],
-                          child: const Center(
+                          child: Center(
                             child: SizedBox(
                               width: 30,
                               height: 30,
@@ -750,15 +750,15 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                       ),
                     ),
                   if (_hasValue(data['hobby'])) ...[
-                    _buildSectionTitle('好きなこと・趣味'),
+                    _buildSectionTitle('好きなこと'),
                     _buildContent(data['hobby']),
                   ],
                   if (_hasValue(data['recentInterest'])) ...[
-                    _buildSectionTitle('最近特にハマってること'),
+                    _buildSectionTitle('最近ハマっていること'),
                     _buildContent(data['recentInterest']),
                   ],
                   if (_hasValue(data['idealFriend'])) ...[
-                    _buildSectionTitle('どんな友達を作りたい？'),
+                    _buildSectionTitle('どんな友達が欲しい？'),
                     _buildContent(data['idealFriend']),
                   ],
                   if (_hasValue(data['holidayActivity'])) ...[
@@ -987,14 +987,19 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       leading: Icon(icon, color: Colors.blueGrey, size: 20),
       title: Text(
         label,
-        style: const TextStyle(fontSize: 13, color: AppColors.txt),
+        // 💡 基本情報と価値観シートで、文字の大きさ・太さ・色を統一する
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.bold,
+          color: Colors.black87,
+        ),
       ),
       subtitle: Text(
         value.toString(),
-        style: TextStyle(
+        style: const TextStyle(
           fontSize: 15,
-          fontWeight: isValueSheet ? FontWeight.bold : FontWeight.w500,
-          color: isValueSheet ? AppColors.point : Colors.black87,
+          fontWeight: FontWeight.normal,
+          color: Colors.black87,
         ),
       ),
     );

@@ -32,7 +32,7 @@ class TermsOfServiceScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'frendy 利用規約',
+              'Frendy 利用規約',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -43,7 +43,7 @@ class TermsOfServiceScreen extends StatelessWidget {
             const SizedBox(height: 24),
             const _Body(
               text:
-                  '本利用規約（以下「本規約」といいます）は、frendy運営事務局（以下「当方」といいます）が提供する友達作りアプリケーション「frendy」（以下「本サービス」といいます）の利用条件を定めるものです。利用者の皆さま（以下「ユーザー」といいます）には、本規約に従って本サービスをご利用いただきます。',
+                  '本利用規約（以下「本規約」といいます）は、Frendy運営事務局（以下「当方」といいます）が提供する友達作りアプリケーション「Frendy」（以下「本サービス」といいます）の利用条件を定めるものです。利用者の皆さま（以下「ユーザー」といいます）には、本規約に従って本サービスをご利用いただきます。',
             ),
 
             _Section(
@@ -243,7 +243,7 @@ class _Section extends StatelessWidget {
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.bold,
               color: AppColors.point,

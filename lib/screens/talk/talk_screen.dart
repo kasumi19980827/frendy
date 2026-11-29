@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/constants/ng_words.dart';
 import 'package:matching_app/screens/auth/identity_verification_screen.dart';
 
@@ -443,7 +444,7 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         content: const Text(
-          'frendyでは安全なコミュニティづくりのため、メッセージの送信や閲覧には年齢確認・本人確認が必須となっております。',
+          'Frendyでは安全なコミュニティづくりのため、メッセージの送信や閲覧には年齢確認・本人確認が必須となっております。',
         ),
         actions: [
           TextButton(
@@ -478,7 +479,8 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.blue[50],
+      // 💡 トークの背景は、アプリの色（app_colors.dart の gley：うすい色）に合わせる
+      backgroundColor: AppColors.gley,
       appBar: AppBar(
         backgroundColor: Colors.white,
         title: Text(

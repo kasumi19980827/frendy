@@ -23,8 +23,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _nameController = TextEditingController();
   final _ageController = TextEditingController();
   final _locationController = TextEditingController();
-  final _hobbyController = TextEditingController(); // 好きなこと（趣味） (必須)
-  final _recentInterestController = TextEditingController(); // 最近特にハマってること (必須)
+  final _hobbyController = TextEditingController(); // 好きなこと (必須)
+  final _recentInterestController = TextEditingController(); // 最近ハマっていること (必須)
   final _idealFriendController = TextEditingController(); // どんな友達を作りたい（必須）
   final _holidayController = TextEditingController(); // 休日の過ごし方（任意）
   final _schoolController = TextEditingController(); // 学校（任意）
@@ -212,11 +212,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
 
     if (_hobbyController.text.trim().isEmpty) {
-      return _showError('好きなこと・趣味を入力してください');
+      return _showError('好きなことを入力してください');
     }
 
     if (_recentInterestController.text.trim().isEmpty) {
-      return _showError('最近特にハマってることを入力してください');
+      return _showError('最近ハマっていることを入力してください');
     }
 
     // 画像は最低1枚
@@ -225,7 +225,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
 
     if (_idealFriendController.text.trim().isEmpty) {
-      return _showError('どんな友達を作りたいか教えてください');
+      return _showError('どんな友達が欲しいか教えてください');
     }
 
     return true;
@@ -395,7 +395,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           '編集',
           style: TextStyle(
             fontWeight: FontWeight.bold,
@@ -453,7 +453,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           ),
           TextButton(
             onPressed: _isLoading ? null : _saveProfile,
-            child: const Text(
+            child: Text(
               '保存',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
@@ -464,9 +464,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         ],
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppColors.point),
-            )
+          ? Center(child: CircularProgressIndicator(color: AppColors.point))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -507,22 +505,22 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     maxLength: 50,
                   ),
 
-                  // 💡 「趣味・好きなもの」→「好きなこと（趣味）」に変更、入力欄を複数行に拡大
-                  _buildSectionTitle('好きなこと・趣味（必須）*'),
+                  // 💡 項目名「好きなこと」（入力欄は複数行）
+                  _buildSectionTitle('好きなこと（必須）*'),
                   _buildMultiLineField(
                     _hobbyController,
-                    '好きなこと・趣味を教えてください',
+                    '好きなことを教えてください',
                     maxLength: 100,
                   ),
-                  // 💡 「趣味について詳しく」欄を削除し、代わりに「最近特にハマってること」を追加（必須）
-                  _buildSectionTitle('最近特にハマってること（必須）*'),
+                  // 💡 項目名「最近ハマっていること」（必須）
+                  _buildSectionTitle('最近ハマっていること（必須）*'),
                   _buildMultiLineField(
                     _recentInterestController,
                     '自由に入力してください（詳しく書くと会話が弾みやすくなります！）',
                     maxLength: 500,
                   ),
-                  // 💡 「どんな友達が欲しい？」→「どんな友達を作りたい？」に変更
-                  _buildSectionTitle('どんな友達を作りたい？（必須）*'),
+                  // 💡 項目名「どんな友達が欲しい？」（必須）
+                  _buildSectionTitle('どんな友達が欲しい？（必須）*'),
                   _buildMultiLineField(
                     _idealFriendController,
                     '例：一緒にカフェ巡りできる人、趣味のゲームを語れる人など',
@@ -654,7 +652,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.bold,
           color: AppColors.appbarText,
@@ -685,7 +683,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           counterText: '', // 💡 文字数カウンター表示を非表示にする
           enabledBorder: _greyBorderStyle,
           focusedBorder: _greyBorderStyle.copyWith(
-            borderSide: const BorderSide(color: AppColors.point, width: 2.0),
+            borderSide: BorderSide(color: AppColors.point, width: 2.0),
           ),
         ),
       ),
@@ -706,7 +704,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         counterText: '', // 💡 文字数カウンター表示を非表示にする
         enabledBorder: _greyBorderStyle,
         focusedBorder: _greyBorderStyle.copyWith(
-          borderSide: const BorderSide(color: AppColors.point, width: 2.0),
+          borderSide: BorderSide(color: AppColors.point, width: 2.0),
         ),
       ),
     );
@@ -784,7 +782,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.check_circle_outline,
                       size: 16,
                       color: AppColors.point,

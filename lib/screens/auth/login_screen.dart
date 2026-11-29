@@ -841,7 +841,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // 💡 新規登録時の同意チェック（App Storeの審査でも、利用規約への同意が求められる）
   Widget _buildAgreementCheckbox() {
     const TextStyle normal = TextStyle(fontSize: 13, color: Colors.black87);
-    const TextStyle link = TextStyle(
+    final TextStyle link = TextStyle(
       fontSize: 13,
       color: AppColors.point,
       fontWeight: FontWeight.bold,
@@ -872,7 +872,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         builder: (_) => const TermsOfServiceScreen(),
                       ),
                     ),
-                    child: const Text('利用規約', style: link),
+                    child: Text('利用規約', style: link),
                   ),
                   const Text('と', style: normal),
                   GestureDetector(
@@ -882,7 +882,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         builder: (_) => const PrivacyPolicyScreen(),
                       ),
                     ),
-                    child: const Text('プライバシーポリシー', style: link),
+                    child: Text('プライバシーポリシー', style: link),
                   ),
                   const Text('に同意します', style: normal),
                 ],

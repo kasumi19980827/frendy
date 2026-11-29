@@ -280,15 +280,15 @@ class _ProfilePreviewScreenState extends State<ProfilePreviewScreen> {
                     ),
 
                   if (hobby != null) ...[
-                    _buildSectionTitle('好きなこと・趣味'),
+                    _buildSectionTitle('好きなこと'),
                     _buildContent(hobby),
                   ],
                   if (recentInterest != null) ...[
-                    _buildSectionTitle('最近特にハマってること'),
+                    _buildSectionTitle('最近ハマっていること'),
                     _buildContent(recentInterest),
                   ],
                   if (idealFriend != null) ...[
-                    _buildSectionTitle('どんな友達を作りたい？'),
+                    _buildSectionTitle('どんな友達が欲しい？'),
                     _buildContent(idealFriend),
                   ],
                   if (holidayActivity != null) ...[
@@ -375,7 +375,7 @@ class _ProfilePreviewScreenState extends State<ProfilePreviewScreen> {
       memCacheWidth: cacheWidth,
       placeholder: (_, __) => Container(
         color: Colors.grey[100],
-        child: const Center(
+        child: Center(
           child: SizedBox(
             width: 30,
             height: 30,
@@ -461,14 +461,19 @@ class _ProfilePreviewScreenState extends State<ProfilePreviewScreen> {
       leading: Icon(icon, color: Colors.blueGrey, size: 20),
       title: Text(
         label,
-        style: const TextStyle(fontSize: 13, color: AppColors.txt),
+        // 💡 基本情報と価値観シートで、文字の大きさ・太さ・色を統一する
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.bold,
+          color: Colors.black87,
+        ),
       ),
       subtitle: Text(
         value,
-        style: TextStyle(
+        style: const TextStyle(
           fontSize: 15,
-          fontWeight: isValueSheet ? FontWeight.bold : FontWeight.w500,
-          color: isValueSheet ? AppColors.txt : Colors.black87,
+          fontWeight: FontWeight.normal,
+          color: Colors.black87,
         ),
       ),
       dense: true,

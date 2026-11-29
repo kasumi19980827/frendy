@@ -6,7 +6,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
 
   // 💡 施行日・最終改定日。内容を更新した際は、ここも忘れずに更新してください
   static const String _effectiveDate = '2026年1月1日';
-  static const String _lastUpdated = '2026年11月26日';
+  static const String _lastUpdated = '2026年11月29日';
 
   // ⚠️ リリース前に必ず埋めること（個人情報保護法で公表が求められる項目）
   //    〔住所〕 を実際の内容に書き換える
@@ -35,7 +35,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'frendy プライバシーポリシー',
+              'Frendy プライバシーポリシー',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -46,7 +46,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
             const SizedBox(height: 24),
             const _Body(
               text:
-                  'frendy運営事務局（以下「当方」といいます）は、当方が提供する友達作りアプリケーション「frendy」（以下「本サービス」といいます）における、利用者の個人情報の取扱いについて、以下のとおりプライバシーポリシー（以下「本ポリシー」といいます）を定めます。本サービスをご利用いただくにあたっては、本ポリシーに同意いただいたものとみなします。',
+                  'Frendy運営事務局（以下「当方」といいます）は、当方が提供する友達作りアプリケーション「Frendy」（以下「本サービス」といいます）における、利用者の個人情報の取扱いについて、以下のとおりプライバシーポリシー（以下「本ポリシー」といいます）を定めます。本サービスをご利用いただくにあたっては、本ポリシーに同意いただいたものとみなします。',
             ),
 
             _Section(
@@ -132,10 +132,10 @@ class PrivacyPolicyScreen extends StatelessWidget {
               body:
                   '当方は、利用目的の達成に必要な範囲で個人情報を保有します。利用者が退会手続きを行った場合、当方は以下を速やかに削除します。\n\n'
                   '・アカウント情報、プロフィール情報、プロフィール写真\n'
-                  '・本人確認のために提出された身分証明書の画像およびその提出記録\n'
+                  '・本人確認のために提出された身分証明書の画像（審査前の場合）およびその提出記録\n'
                   '・他の利用者とのトーク履歴（相手の利用者の画面からも削除されます）\n'
                   '・他の利用者の情報に残る、当該利用者との関係性を示す情報（友達関係、友達申請、いいね、足跡、ブロック等）\n\n'
-                  '本人確認書類の画像は、審査の完了後、保管の必要がなくなったと当方が判断した場合、退会前であっても削除することがあります。\n\n'
+                  '本人確認書類の画像は、審査（承認または非承認）が完了した時点で、自動的に削除します。審査の結果と日時の記録のみを保管します。\n\n'
                   'ただし、法令上の保存義務がある情報、ならびに不正利用防止および規約違反への対応のために合理的に必要な範囲の情報（通報の記録、運営へのご意見・お問い合わせの記録等）については、退会後も必要な期間保管する場合があります。',
             ),
 
@@ -161,8 +161,8 @@ class PrivacyPolicyScreen extends StatelessWidget {
               title: '第11条（お問い合わせ窓口）',
               body:
                   '本ポリシーに関するお問い合わせは、以下の窓口までご連絡ください。\n\n'
-                  'frendy運営事務局\n'
-                  '所在地：〔住所〕\n'
+                  'Frendy運営事務局\n'
+                  '所在地：愛知県蒲郡市\n'
                   '運営者の氏名は、お問い合わせいただいた場合に遅滞なくお知らせします。\n'
                   'お問い合わせ：アプリ内「ヘルプ・お問い合わせ」より受け付けております',
             ),
@@ -196,7 +196,7 @@ class _Section extends StatelessWidget {
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.bold,
               color: AppColors.point,
