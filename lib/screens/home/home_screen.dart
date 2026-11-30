@@ -59,7 +59,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // 💡 Stream は initState で一度だけ作る。
   //    build 内で作ると「もっと見る」やフォーム操作のたびに再購読して読み取りが増える
-  late final Stream<QuerySnapshot<Map<String, dynamic>>> _noticesStream;
+  //    （再読み込みボタンで作り直せるように final にはしない）
+  late Stream<QuerySnapshot<Map<String, dynamic>>> _noticesStream;
+
+  // 💡 お知らせがいつまでも届かないとき（通信の不調など）に、
+  //    クルクルを止めて「再読み込み」ボタンを出すためのタイマー
+  Timer? _noticesTimer;
+  bool _noticesLoaded = false;
+  bool _noticesSlow = false;
 
   // 💡 限定バッジの進み具合を表示するため、自分のドキュメントを監視する（1件だけ）
   //    人数（messagedPeersCount）とバッジ（badge）はサーバーが書き込む
@@ -71,11 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _noticesStream = FirebaseFirestore.instance
-        .collection('admin_messages')
-        .orderBy('createdAt', descending: true)
-        .limit(10)
-        .snapshots();
+    _listenNotices();
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid != null) {
@@ -86,8 +89,30 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // お知らせの見張りを（作り直して）始める
+  void _listenNotices() {
+    _noticesLoaded = false;
+    _noticesSlow = false;
+    _noticesStream = FirebaseFirestore.instance
+        .collection('admin_messages')
+        .orderBy('createdAt', descending: true)
+        .limit(10)
+        .snapshots();
+
+    // 15秒たっても届かなければ、クルクルをやめて再読み込みボタンを出す
+    _noticesTimer?.cancel();
+    _noticesTimer = Timer(_kNetworkTimeout, () {
+      if (mounted && !_noticesLoaded) setState(() => _noticesSlow = true);
+    });
+  }
+
+  void _retryNotices() {
+    setState(_listenNotices);
+  }
+
   @override
   void dispose() {
+    _noticesTimer?.cancel();
     _opinionController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -108,79 +133,85 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text(
-          'ホーム',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+    // 💡 着せ替えで「もよう」を選んだときは、上のバーと背景の両方にもようが出る
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: const Text(
+            'ホーム',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+          ),
+          centerTitle: true,
+          elevation: 0,
         ),
-        centerTitle: true,
-        elevation: 0,
-      ),
-      body: SingleChildScrollView(
-        controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 3, 16, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // --- お知らせ ---
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.campaign, color: AppColors.point),
-                    SizedBox(width: 8),
-                    Text(
-                      '運営からのお知らせ',
+        body: SingleChildScrollView(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(16, 3, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // --- お知らせ ---
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.campaign, color: AppColors.point),
+                      SizedBox(width: 8),
+                      Text(
+                        '運営からのお知らせ',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _isExpanded = !_isExpanded),
+                    child: Text(
+                      _isExpanded ? '閉じる' : 'もっと見る',
                       style: TextStyle(
-                        fontSize: 18,
+                        color: AppColors.point,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ],
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _isExpanded = !_isExpanded),
-                  child: Text(
-                    _isExpanded ? '閉じる' : 'もっと見る',
-                    style: TextStyle(
-                      color: AppColors.point,
-                      fontWeight: FontWeight.bold,
-                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _buildNoticesSection(),
-            const SizedBox(height: 5),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _buildNoticesSection(),
+              const SizedBox(height: 5),
 
-            // --- ご意見フォーム ---
-            Row(
-              children: [
-                Icon(Icons.rate_review, color: AppColors.point),
-                SizedBox(width: 8),
-                Text(
-                  '運営へのご意見・ご要望',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _buildOpinionForm(),
-            const SizedBox(height: 18),
+              // --- ご意見フォーム ---
+              Row(
+                children: [
+                  Icon(Icons.rate_review, color: AppColors.point),
+                  SizedBox(width: 8),
+                  Text(
+                    '運営へのご意見・ご要望',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _buildOpinionForm(),
+              const SizedBox(height: 18),
 
-            // --- バナー ---
-            _buildWelcomeTrialBanner(),
-            _buildInviteBanner(),
-            const SizedBox(height: 12),
-            _buildStoreReviewBanner(),
-            const SizedBox(height: 12),
-            _buildBadgeBanner(),
-            const SizedBox(height: 10),
-          ],
+              // --- バナー ---
+              _buildWelcomeTrialBanner(),
+              _buildInviteBanner(),
+              const SizedBox(height: 12),
+              _buildStoreReviewBanner(),
+              const SizedBox(height: 12),
+              _buildBadgeBanner(),
+              const SizedBox(height: 10),
+            ],
+          ),
         ),
       ),
     );
@@ -195,20 +226,21 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           debugPrint('お知らせ取得エラー: ${snapshot.error}');
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'お知らせの読み込みに失敗しました',
-              style: TextStyle(color: Colors.grey),
-            ),
-          );
+          return _buildNoticesRetry('お知らせの読み込みに失敗しました');
         }
         if (!snapshot.hasData) {
+          // 💡 いつまでも届かないときは、クルクルのままにしない
+          if (_noticesSlow) {
+            return _buildNoticesRetry('お知らせを読み込めませんでした');
+          }
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(child: CircularProgressIndicator()),
           );
         }
+        // 届いたので、タイマーは止める
+        _noticesLoaded = true;
+        _noticesTimer?.cancel();
 
         final docs = snapshot.data!.docs;
         if (docs.isEmpty) {
@@ -246,6 +278,31 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       },
+    );
+  }
+
+  // 読み込めなかったときの表示（再読み込みボタン付き）
+  Widget _buildNoticesRetry(String message) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(message, style: const TextStyle(color: Colors.grey)),
+          ),
+          TextButton.icon(
+            onPressed: _retryNotices,
+            icon: Icon(Icons.refresh, size: 18, color: AppColors.point),
+            label: Text(
+              '再読み込み',
+              style: TextStyle(
+                color: AppColors.point,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -342,6 +399,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 style: OutlinedButton.styleFrom(
+                  // 💡 もようの背景でも読みやすいように、白で塗る
+                  backgroundColor: Colors.white,
                   foregroundColor: AppColors.point,
                   side: BorderSide(color: AppColors.point),
                   shape: RoundedRectangleBorder(
@@ -506,7 +565,11 @@ class _HomeScreenState extends State<HomeScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFFF9800).withValues(alpha: 0.10),
+              // 💡 もようの背景が透けないように、白の上に色を重ねる
+              color: Color.alphaBlend(
+                const Color(0xFFFF9800).withValues(alpha: 0.10),
+                Colors.white,
+              ),
               borderRadius: BorderRadius.circular(15),
               border: Border.all(
                 color: const Color(0xFFFF9800).withValues(alpha: 0.4),
@@ -668,9 +731,16 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
+          // 💡 もようの背景が透けないように、白の上に色を重ねる
           colors: [
-            AppColors.pink.withValues(alpha: 0.1),
-            AppColors.pink.withValues(alpha: 0.05),
+            Color.alphaBlend(
+              AppColors.pink.withValues(alpha: 0.1),
+              Colors.white,
+            ),
+            Color.alphaBlend(
+              AppColors.pink.withValues(alpha: 0.05),
+              Colors.white,
+            ),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -778,9 +848,16 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             gradient: LinearGradient(
+              // 💡 もようの背景が透けないように、白の上に色を重ねる
               colors: [
-                _kGoldColor.withValues(alpha: 0.15),
-                _kSilverColor.withValues(alpha: 0.08),
+                Color.alphaBlend(
+                  _kGoldColor.withValues(alpha: 0.15),
+                  Colors.white,
+                ),
+                Color.alphaBlend(
+                  _kSilverColor.withValues(alpha: 0.08),
+                  Colors.white,
+                ),
               ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,

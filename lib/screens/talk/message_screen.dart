@@ -331,17 +331,22 @@ class _MessageScreenState extends State<MessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text(
-          'トーク一覧',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: const Text(
+            'トーク一覧',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+          ),
+          centerTitle: true,
+          elevation: 0,
         ),
-        centerTitle: true,
-        elevation: 0,
+        body: _buildBody(),
       ),
-      body: _buildBody(),
     );
   }
 

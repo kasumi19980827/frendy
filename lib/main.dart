@@ -157,9 +157,10 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
-    // 💡 保存してある色（紫・水色）を読み込む
+    // 💡 保存してある着せ替えを読み込む
+    //    （まだ一度も選んでいない人には「背景を選んでください」を出す）
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid != null) ColorStyleController.instance.loadFor(uid);
+    if (uid != null) _loadColorStyle(uid);
     _pages = const [
       HomeScreen(),
       SearchScreen(),
@@ -168,6 +169,17 @@ class _MyHomePageState extends State<MyHomePage> {
       FriendsScreen(),
       MypageScreen(),
     ];
+  }
+
+  /// 💡 保存してある着せ替えを読み込み、まだ選んでいない人には
+  ///    「背景を選んでください」のモーダルを出す
+  Future<void> _loadColorStyle(String uid) async {
+    final needsChoice = await ColorStyleController.instance.loadFor(uid);
+    if (!needsChoice || !mounted) return;
+    // 画面ができあがってから出す
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showFirstColorStyleSheet(context);
+    });
   }
 
   @override

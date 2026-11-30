@@ -227,39 +227,51 @@ class _FriendsScreenState extends State<FriendsScreen> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(
-          _selected.label,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            color: Colors.black87,
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: Text(
+            _selected.label,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.black87,
+            ),
           ),
+          centerTitle: true,
+          elevation: 0,
         ),
-        centerTitle: true,
-        elevation: 0,
-      ),
-      body: Row(
-        children: [
-          Container(
-            width: 85,
-            decoration: BoxDecoration(
-              color: Colors.grey[50],
-              border: Border(right: BorderSide(color: Colors.grey[200]!)),
+        body: Row(
+          children: [
+            Container(
+              width: 85,
+              decoration: BoxDecoration(
+                // 💡 もようのときは透明にして、メニューの後ろにももようを見せる
+                color: AppColors.hasPattern
+                    ? Colors.transparent
+                    : Colors.grey[50],
+                // 💡 パステルのときは、メニューの右側の線を消す
+                border:
+                    ColorStyleController.instance.value == ColorStyle.watercolor
+                    ? null
+                    : Border(right: BorderSide(color: Colors.grey[200]!)),
+              ),
+              child: Column(
+                children: [
+                  _buildMenuItem(_Menu.friends),
+                  _buildRequestMenuItem(),
+                  _buildMenuItem(_Menu.likes),
+                  _buildMenuItem(_Menu.likedBy),
+                  _buildMenuItem(_Menu.footprints),
+                ],
+              ),
             ),
-            child: Column(
-              children: [
-                _buildMenuItem(_Menu.friends),
-                _buildRequestMenuItem(),
-                _buildMenuItem(_Menu.likes),
-                _buildMenuItem(_Menu.likedBy),
-                _buildMenuItem(_Menu.footprints),
-              ],
-            ),
-          ),
-          Expanded(child: _buildContent()),
-        ],
+            Expanded(child: _buildContent()),
+          ],
+        ),
       ),
     );
   }
@@ -274,7 +286,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 4),
-            color: isSelected ? Colors.white : Colors.transparent,
+            // 💡 選んでいる項目は白くする（もようのときは少し透ける白）
+            color: isSelected
+                ? (AppColors.hasPattern
+                      ? Colors.white.withValues(alpha: 0.75)
+                      : Colors.white)
+                : Colors.transparent,
             child: Column(
               children: [
                 Icon(

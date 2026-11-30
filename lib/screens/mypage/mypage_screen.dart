@@ -96,90 +96,101 @@ class _MypageScreenState extends State<MypageScreen> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text(
-          'マイページ',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: const Text(
+            'マイページ',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.black87,
+            ),
+          ),
+          centerTitle: true,
+          elevation: 0,
+          iconTheme: const IconThemeData(color: Colors.black87),
+          actions: [
+            // 💡 着せ替え（紫・水色）を選ぶボタン
+            IconButton(
+              icon: Icon(Icons.palette_outlined, color: AppColors.point),
+              tooltip: '着せ替え',
+              onPressed: () => showColorStyleSheet(context),
+            ),
+            IconButton(
+              icon: const Icon(Icons.account_circle, color: Colors.black87),
+              tooltip: 'プロフィールを編集',
+              onPressed: () => _push(const ProfileSetupScreen()),
+            ),
+          ],
         ),
-        centerTitle: true,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.black87),
-        actions: [
-          // 💡 着せ替え（紫・水色）を選ぶボタン
-          IconButton(
-            icon: Icon(Icons.palette_outlined, color: AppColors.point),
-            tooltip: '着せ替え',
-            onPressed: () => showColorStyleSheet(context),
-          ),
-          IconButton(
-            icon: const Icon(Icons.account_circle, color: Colors.black87),
-            tooltip: 'プロフィールを編集',
-            onPressed: () => _push(const ProfileSetupScreen()),
-          ),
-        ],
-      ),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: _myStream,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            debugPrint('マイページ取得エラー: ${snapshot.error}');
-            return const Center(child: Text('エラーが発生しました'));
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
+        body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _myStream,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              debugPrint('マイページ取得エラー: ${snapshot.error}');
+              return const Center(child: Text('エラーが発生しました'));
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
 
-          final data = snapshot.data!.data() ?? {};
-          final images = data['imageUrls'];
-          final String imageUrl =
-              images is List && images.isNotEmpty && images.first is String
-              ? images.first as String
-              : '';
-          final rawName = data['name'];
-          final String name = rawName is String && rawName.trim().isNotEmpty
-              ? rawName
-              : '名前未設定';
-          final rawBadge = data['badge'];
-          final String badge = rawBadge == 'gold' || rawBadge == 'silver'
-              ? rawBadge as String
-              : '';
-          final rawPlan = data['plan'];
-          // 💡 友達招待の無料体験中は、ストアでの解約が不要なので「フリー」扱いにする
-          //    （ただし、体験前にストアで契約していたプランがあれば、そちらで判定する）
-          if (data['planSource'] == 'trial') {
-            final before = data['planBeforeTrial'];
-            _plan = data['planSourceBeforeTrial'] == 'store' && before is String
-                ? before
-                : 'free';
-          } else {
-            _plan = rawPlan is String ? rawPlan : 'free';
-          }
-          final String fullId = _uid!;
-          final String shortId = fullId.length >= 8
-              ? fullId.substring(0, 8)
-              : fullId;
+            final data = snapshot.data!.data() ?? {};
+            final images = data['imageUrls'];
+            final String imageUrl =
+                images is List && images.isNotEmpty && images.first is String
+                ? images.first as String
+                : '';
+            final rawName = data['name'];
+            final String name = rawName is String && rawName.trim().isNotEmpty
+                ? rawName
+                : '名前未設定';
+            final rawBadge = data['badge'];
+            final String badge = rawBadge == 'gold' || rawBadge == 'silver'
+                ? rawBadge as String
+                : '';
+            final rawPlan = data['plan'];
+            // 💡 友達招待の無料体験中は、ストアでの解約が不要なので「フリー」扱いにする
+            //    （ただし、体験前にストアで契約していたプランがあれば、そちらで判定する）
+            if (data['planSource'] == 'trial') {
+              final before = data['planBeforeTrial'];
+              _plan =
+                  data['planSourceBeforeTrial'] == 'store' && before is String
+                  ? before
+                  : 'free';
+            } else {
+              _plan = rawPlan is String ? rawPlan : 'free';
+            }
+            final String fullId = _uid!;
+            final String shortId = fullId.length >= 8
+                ? fullId.substring(0, 8)
+                : fullId;
 
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              return SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
-                    child: _buildBody(
-                      name: name,
-                      badge: badge,
-                      fullId: fullId,
-                      shortId: shortId,
-                      imageUrl: imageUrl,
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: _buildBody(
+                        name: name,
+                        badge: badge,
+                        fullId: fullId,
+                        shortId: shortId,
+                        imageUrl: imageUrl,
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }

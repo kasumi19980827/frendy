@@ -625,47 +625,52 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: false,
-        titleSpacing: 0,
-        title: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            children: [
-              _buildTabButton('ユーザー', 'all'),
-              const SizedBox(width: 12),
-              _buildTabButton('おすすめ', 'recommend'),
-              const Spacer(),
-              const Text(
-                'Frendy',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                  fontSize: 16,
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          // backgroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: false,
+          titleSpacing: 0,
+          title: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            child: Row(
+              children: [
+                _buildTabButton('ユーザー', 'all'),
+                const SizedBox(width: 12),
+                _buildTabButton('おすすめ', 'recommend'),
+                const Spacer(),
+                const Text(
+                  'Frendy',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87,
+                    fontSize: 16,
+                  ),
                 ),
-              ),
-              IconButton(
-                // 💡 表示切り替えのマークは、塗りつぶしなし（線だけ）のアイコンにする
-                icon: Icon(
-                  _isTwoColumn
-                      ? Icons.view_agenda_outlined
-                      : Icons.grid_view_outlined,
+                IconButton(
+                  // 💡 表示切り替えのマークは、塗りつぶしなし（線だけ）のアイコンにする
+                  icon: Icon(
+                    _isTwoColumn
+                        ? Icons.view_agenda_outlined
+                        : Icons.grid_view_outlined,
+                  ),
+                  onPressed: () => setState(() => _isTwoColumn = !_isTwoColumn),
                 ),
-                onPressed: () => setState(() => _isTwoColumn = !_isTwoColumn),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
-      body: Column(
-        children: [
-          _buildSearchBar(context),
-          Expanded(child: _buildResults()),
-        ],
+        body: Column(
+          children: [
+            _buildSearchBar(context),
+            Expanded(child: _buildResults()),
+          ],
+        ),
       ),
     );
   }

@@ -306,82 +306,92 @@ class _BoardScreenState extends State<BoardScreen> {
       return author is String && !_Me.instance.hidden.contains(author);
     }).toList();
 
-    return Scaffold(
-      backgroundColor: AppColors.gley,
-      appBar: AppBar(
-        title: const Text('広場', style: TextStyle(fontWeight: FontWeight.bold)),
-        centerTitle: true,
-        elevation: 0,
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openCreateDialog,
-        backgroundColor: AppColors.point,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text(
-          '新しい話題',
-          style: TextStyle(fontWeight: FontWeight.bold),
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.hasPattern
+            ? Colors.transparent
+            : AppColors.gley,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: Text(
+            '広場',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+          ),
+          centerTitle: true,
+          elevation: 0,
         ),
-      ),
-      body: RefreshIndicator(
-        // 💡 引っぱって更新したときは、ブロック一覧も読み直す（10分に1回まで）
-        onRefresh: _reload,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-          children: [
-            Text(
-              'みんなの話題から、新しい友達を見つけよう',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: AppColors.txt),
-            ),
-            const SizedBox(height: 12),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: _openCreateDialog,
+          backgroundColor: AppColors.point,
+          foregroundColor: Colors.white,
+          icon: const Icon(Icons.add),
+          label: const Text(
+            '新しい話題',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        body: RefreshIndicator(
+          // 💡 引っぱって更新したときは、ブロック一覧も読み直す（10分に1回まで）
+          onRefresh: _reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+            children: [
+              Text(
+                'みんなの話題から、新しい友達を見つけよう',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: AppColors.txt),
+              ),
+              const SizedBox(height: 12),
 
-            // --- 大きな掲示板 ---
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppColors.bgblue, width: 1.5),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  // 掲示板の見出し
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 12,
-                      horizontal: 16,
+              // --- 大きな掲示板 ---
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppColors.bgblue, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.04),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
                     ),
-                    color: AppColors.bgblue,
-                    child: Row(
-                      children: [
-                        Icon(Icons.campaign, color: AppColors.point),
-                        const SizedBox(width: 8),
-                        Text(
-                          'みんなの掲示板',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: AppColors.appbarText,
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    // 掲示板の見出し
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 16,
+                      ),
+                      color: AppColors.bgblue,
+                      child: Row(
+                        children: [
+                          Icon(Icons.campaign, color: AppColors.point),
+                          const SizedBox(width: 8),
+                          Text(
+                            'みんなの掲示板',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              color: AppColors.appbarText,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  _buildBoardBody(visible),
-                ],
+                    _buildBoardBody(visible),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -967,32 +977,45 @@ class _BoardThreadScreenState extends State<BoardThreadScreen> {
         ? t!['authorId'] as String
         : '';
 
-    return Scaffold(
-      backgroundColor: AppColors.gley,
-      appBar: AppBar(
-        title: const Text('話題', style: TextStyle(fontWeight: FontWeight.bold)),
-        centerTitle: true,
-        elevation: 0,
-        actions: [
-          if (t != null)
-            IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: () => _showMenu(authorId: authorId),
-            ),
-        ],
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.hasPattern
+            ? Colors.transparent
+            : AppColors.gley,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: const Text(
+            '話題',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          centerTitle: true,
+          elevation: 0,
+          actions: [
+            if (t != null)
+              IconButton(
+                icon: const Icon(Icons.more_vert),
+                onPressed: () => _showMenu(authorId: authorId),
+              ),
+          ],
+        ),
+        body: _threadMissing
+            ? const Center(
+                child: Text(
+                  'この話題は削除されました',
+                  style: TextStyle(color: Colors.grey),
+                ),
+              )
+            : t == null
+            ? const Center(child: CircularProgressIndicator())
+            : Column(
+                children: [
+                  Expanded(child: _buildContent(title, authorId, t)),
+                  _buildInput(),
+                ],
+              ),
       ),
-      body: _threadMissing
-          ? const Center(
-              child: Text('この話題は削除されました', style: TextStyle(color: Colors.grey)),
-            )
-          : t == null
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Expanded(child: _buildContent(title, authorId, t)),
-                _buildInput(),
-              ],
-            ),
     );
   }
 

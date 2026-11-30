@@ -478,48 +478,58 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
   // ==========================================================================
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      // 💡 トークの背景は、アプリの色（app_colors.dart の gley：うすい色）に合わせる
-      backgroundColor: AppColors.gley,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        title: Text(
-          widget.userName,
-          style: const TextStyle(
-            color: Colors.black,
-            fontSize: 17,
-            fontWeight: FontWeight.bold,
+    return PatternBackground(
+      child: Scaffold(
+        // 💡 トークの背景は、アプリの色（app_colors.dart の gley：うすい色）に合わせる
+        //    もようの着せ替えのときは透明にして、もようを見せる
+        backgroundColor: AppColors.hasPattern
+            ? Colors.transparent
+            : AppColors.gley,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: Text(
+            widget.userName,
+            style: const TextStyle(
+              color: Colors.black,
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+            ),
+            overflow: TextOverflow.ellipsis,
           ),
-          overflow: TextOverflow.ellipsis,
+          // もようのときは影を付けない（透明なバーに影だけ出て見えるのを防ぐ）
+          elevation: AppColors.hasPattern ? 0 : 0.5,
+          centerTitle: true,
         ),
-        elevation: 0.5,
-        centerTitle: true,
-      ),
-      body: _isCheckingVerification
-          ? const Center(child: CircularProgressIndicator())
-          : Stack(
-              children: [
-                Column(
-                  children: [
-                    Expanded(child: _buildMessageArea()),
-                    _buildInputArea(),
-                  ],
-                ),
-                // 年齢確認が済んでいないときは、ぼかしと案内を重ねる
-                if (!_isVerified)
-                  Positioned.fill(
-                    child: ClipRect(
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 8.0, sigmaY: 8.0),
-                        child: Container(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          child: Center(child: _buildVerificationPromptCard()),
+        body: _isCheckingVerification
+            ? const Center(child: CircularProgressIndicator())
+            : Stack(
+                children: [
+                  Column(
+                    children: [
+                      Expanded(child: _buildMessageArea()),
+                      _buildInputArea(),
+                    ],
+                  ),
+                  // 年齢確認が済んでいないときは、ぼかしと案内を重ねる
+                  if (!_isVerified)
+                    Positioned.fill(
+                      child: ClipRect(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 8.0, sigmaY: 8.0),
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.1),
+                            child: Center(
+                              child: _buildVerificationPromptCard(),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 
