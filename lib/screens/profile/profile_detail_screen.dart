@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -23,6 +24,45 @@ const Duration _kNetworkTimeout = Duration(seconds: 20);
 const String _kFunctionsRegion = 'asia-northeast1';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+// ----------------------------------------------------------------------------
+// 画面の文字色・影（マイページとそろえる）
+// ----------------------------------------------------------------------------
+const Color _kNavy = Color(0xFF34507A); // 名前・見出し
+const Color _kText = Color(0xFF3F4B5C); // ふつうの文字
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 写真1枚（選んだばかりの写真 File、または https のURL）
+Widget _photo(Object item, int cacheWidth) {
+  Widget broken() => Container(
+    color: Colors.grey[200],
+    child: const Center(
+      child: Icon(Icons.broken_image, size: 36, color: Colors.grey),
+    ),
+  );
+  if (item is File) {
+    return Image.file(
+      item,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      cacheWidth: cacheWidth > 0 ? cacheWidth : null,
+      errorBuilder: (_, __, ___) => broken(),
+    );
+  }
+  return CachedNetworkImage(
+    imageUrl: item as String,
+    fit: BoxFit.cover,
+    width: double.infinity,
+    height: double.infinity,
+    memCacheWidth: cacheWidth > 0 ? cacheWidth : null,
+    placeholder: (_, __) => Container(color: const Color(0xFFE5F0FC)),
+    errorWidget: (_, __, ___) => broken(),
+  );
+}
 
 HttpsCallable _callable(String name) => FirebaseFunctions.instanceFor(
   region: _kFunctionsRegion,
@@ -63,9 +103,6 @@ class ProfileDetailScreen extends StatefulWidget {
 }
 
 class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
-  final PageController _pageController = PageController();
-  int _currentPage = 0;
-
   late final String _myId;
   late final bool _isMyProfile;
 
@@ -110,6 +147,16 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         .toList();
   }
 
+  // 💡 写真のスワイプ用
+  final PageController _pageController = PageController();
+  int _currentPage = 0;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -130,12 +177,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
     _recordFootprint();
     _loadState();
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
   }
 
   void _toast(String message, {bool isError = false}) {
@@ -505,319 +546,164 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   // ==========================================================================
   // 画面
   // ==========================================================================
+  String? _textOf(dynamic value) =>
+      _hasValue(value) ? value.toString().trim() : null;
+
   @override
   Widget build(BuildContext context) {
-    final double screenWidth = MediaQuery.of(context).size.width;
-    final int cacheSize =
-        (screenWidth * MediaQuery.of(context).devicePixelRatio).round();
+    final int cacheWidth =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round();
 
     final data = widget.userData;
-    final imageUrls = _imageUrls;
+    final List<Object> images = _imageUrls;
     final Map<String, dynamic> valuesData = data['values'] is Map
         ? Map<String, dynamic>.from(data['values'] as Map)
         : {};
+    final List<String> tags = data['tags'] is List
+        ? (data['tags'] as List)
+              .map((t) => t.toString().trim())
+              .where((t) => t.isNotEmpty)
+              .toList()
+        : const [];
 
-    final List<Widget> basicInfoTiles = [
-      if (_hasValue(data['gender']))
-        _buildDetailTile(Icons.wc, '性別', data['gender']),
-      if (_hasValue(data['location']))
-        _buildDetailTile(Icons.location_on, '居住地', data['location']),
-      if (_hasValue(data['school']))
-        _buildDetailTile(Icons.school, '学校', data['school']),
-      if (_hasValue(data['work']))
-        _buildDetailTile(Icons.work, '職業', data['work']),
+    final String? gender = _textOf(data['gender']);
+    final String? location = _textOf(data['location']);
+    final String? school = _textOf(data['school']);
+    final String? work = _textOf(data['work']);
+    final String? bio = _textOf(data['bio']);
+    final List<String> categories = _categoriesOf(data['favoriteCategories']);
+
+    final List<Widget> basicInfo = [
+      if (gender != null) _infoRow(Icons.wc, '性別', gender),
+      if (location != null) _infoRow(Icons.location_on, '居住地', location),
+      if (school != null) _infoRow(Icons.school, '学校', school),
+      if (work != null) _infoRow(Icons.work, '職業', work),
     ];
 
-    final tags = data['tags'] is List ? (data['tags'] as List) : const [];
-
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        title: Text(
-          data['name'] is String ? data['name'] as String : '',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            color: Colors.black87,
+    // 💡 着せ替えの背景をしく（PatternBackground はいつも同じ形で使う）
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: AppColors.appbarBg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          elevation: 0,
+          centerTitle: true,
+          iconTheme: const IconThemeData(color: _kNavy),
+          title: Text(
+            _peerName,
+            style: const TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 19,
+              color: _kNavy,
+            ),
           ),
-        ),
-        centerTitle: true,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.black87),
-        actions: [
-          if (!_isMyProfile)
-            IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: _blockBusy ? null : _showMoreActionsSheet,
-              tooltip: 'その他の操作',
-            ),
-        ],
-      ),
-      body: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. 画像
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox(
-                  height: screenWidth,
-                  child: PageView.builder(
-                    controller: _pageController,
-                    itemCount: imageUrls.isEmpty ? 1 : imageUrls.length,
-                    onPageChanged: (index) =>
-                        setState(() => _currentPage = index),
-                    itemBuilder: (context, index) {
-                      if (imageUrls.isEmpty) {
-                        return Container(
-                          color: Colors.grey[200],
-                          child: const Icon(
-                            Icons.person,
-                            size: 100,
-                            color: Colors.grey,
-                          ),
-                        );
-                      }
-                      return CachedNetworkImage(
-                        imageUrl: imageUrls[index],
-                        fit: BoxFit.cover,
-                        memCacheWidth: cacheSize,
-                        memCacheHeight: cacheSize,
-                        placeholder: (context, url) => Container(
-                          color: Colors.grey[100],
-                          child: Center(
-                            child: SizedBox(
-                              width: 30,
-                              height: 30,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.point,
-                              ),
-                            ),
-                          ),
-                        ),
-                        errorWidget: (context, url, error) => Container(
-                          color: Colors.grey[200],
-                          child: const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.broken_image,
-                                size: 50,
-                                color: Colors.grey,
-                              ),
-                              SizedBox(height: 8),
-                              Text(
-                                '画像を読み込めませんでした',
-                                style: TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                if (imageUrls.length > 1)
-                  Positioned(
-                    bottom: 35,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(
-                        imageUrls.length,
-                        (index) => Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 4),
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: _currentPage == index
-                                ? AppColors.point
-                                : Colors.white70,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-
-            // 2. 詳細
-            Container(
-              transform: Matrix4.translationValues(0, -20, 0),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          actions: [
+            if (!_isMyProfile)
+              IconButton(
+                icon: const Icon(Icons.more_horiz_rounded, color: _kNavy),
+                onPressed: _blockBusy ? null : _showMoreActionsSheet,
+                tooltip: 'その他の操作',
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!_isMyProfile &&
-                      !_loadingState &&
-                      (!_peerExists || _isBlockedRelationship))
-                    _buildNotice(
-                      !_peerExists
-                          ? 'このユーザーは退会しました'
-                          : (_iBlockedPeer
-                                ? 'このユーザーをブロックしています'
-                                : 'このユーザーとはやり取りできません'),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        InkWell(
-                          onTap: () {
-                            Clipboard.setData(
-                              ClipboardData(text: widget.userId),
-                            );
-                            _toast(
-                              'ID: ${_shortId(widget.userId)}... をコピーしました',
-                            );
-                          },
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'ID: ${_shortId(widget.userId)}',
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(
-                                Icons.copy,
-                                size: 14,
-                                color: Colors.grey,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                data['name'] is String
-                                    ? data['name'] as String
-                                    : '',
-                                style: const TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1.0,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (_hasValue(data['age'])) ...[
-                              const SizedBox(width: 4),
-                              Text(
-                                '(${data['age']})',
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1.0,
-                                  color: Colors.black87,
-                                ),
-                              ),
-                            ],
-                            if (!_isMyProfile) _buildLikeButton(),
-                            if (_hasValue(data['gender'])) ...[
-                              const SizedBox(width: 8),
-                              _GenderBadge(gender: data['gender'].toString()),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (tags.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Wrap(
-                        spacing: 6.0,
-                        children: tags
-                            .map((t) => _buildTag(t.toString(), AppColors.tag))
-                            .toList(),
-                      ),
-                    ),
-                  if (_hasValue(data['hobby'])) ...[
-                    _buildSectionTitle('好きなこと'),
-                    _buildContent(data['hobby']),
-                  ],
-                  if (_hasValue(data['recentInterest'])) ...[
-                    _buildSectionTitle('最近ハマっていること'),
-                    _buildContent(data['recentInterest']),
-                  ],
-                  if (_hasValue(data['idealFriend'])) ...[
-                    _buildSectionTitle('どんな友達が欲しい？'),
-                    _buildContent(data['idealFriend']),
-                  ],
-                  if (_hasValue(data['holidayActivity'])) ...[
-                    _buildSectionTitle('休日の過ごし方'),
-                    _buildContent(data['holidayActivity']),
-                  ],
-                  if (_hasValue(data['ngThings'])) ...[
-                    _buildSectionTitle('NGなこと・苦手なこと'),
-                    _buildContent(data['ngThings']),
-                  ],
-                  if (basicInfoTiles.isNotEmpty) ...[
-                    _buildSectionTitle('基本情報'),
-                    _buildInfoContainer(basicInfoTiles),
-                  ],
-                  if (valuesData.isNotEmpty) ...[
-                    _buildSectionTitle('ライフスタイル・価値観シート'),
-                    _buildInfoContainer(
-                      valuesData.entries
-                          .map(
-                            (e) => _buildDetailTile(
-                              Icons.check_circle_outline,
-                              e.key,
-                              e.value,
-                              isValueSheet: true,
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                  const SizedBox(height: 20),
-                ],
-              ),
-            ),
           ],
         ),
+        body: SingleChildScrollView(
+          padding: EdgeInsets.only(
+            bottom: 24 + MediaQuery.of(context).padding.bottom,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildHeader(
+                images: images,
+                cacheWidth: cacheWidth,
+                name: _peerName,
+                age: _textOf(data['age']),
+                gender: gender,
+                location: location,
+                fullId: widget.userId,
+                onCopyId: () {
+                  Clipboard.setData(ClipboardData(text: widget.userId));
+                  _toast('ID: ${_shortId(widget.userId)}... をコピーしました');
+                },
+              ),
+
+              // いいね・トークのボタン
+              if (!_isMyProfile) _buildActionButtons(),
+
+              if (!_isMyProfile &&
+                  !_loadingState &&
+                  (!_peerExists || _isBlockedRelationship))
+                _buildNotice(
+                  !_peerExists
+                      ? 'このユーザーは退会しました'
+                      : (_iBlockedPeer
+                            ? 'このユーザーをブロックしています'
+                            : 'このユーザーとはやり取りできません'),
+                ),
+
+              const SizedBox(height: 16),
+
+              if (bio != null || categories.isNotEmpty)
+                _buildIntroCard(bio, categories),
+
+              ..._buildSections(
+                images: images,
+                cacheWidth: cacheWidth,
+                tags: tags,
+                hobby: _textOf(data['hobby']),
+                recentInterest: _textOf(data['recentInterest']),
+                idealFriend: _textOf(data['idealFriend']),
+                holidayActivity: _textOf(data['holidayActivity']),
+                ngThings: _textOf(data['ngThings']),
+                basicInfo: basicInfo,
+                values: [
+                  for (final e in valuesData.entries)
+                    if (_hasValue(e.value)) MapEntry(e.key, e.value.toString()),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
-      bottomNavigationBar: _isMyProfile ? null : _buildTalkBar(),
     );
   }
 
   Widget _buildNotice(String text) {
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: Colors.grey[100],
-        borderRadius: BorderRadius.circular(10),
+        color: Colors.white.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
-          Icon(Icons.block, size: 18, color: Colors.grey[600]),
+          const Icon(Icons.block, size: 18, color: _kSubText),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
-              style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+              style: const TextStyle(fontSize: 12.5, color: _kText),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  // --- いいね ＋ トーク のボタン（横に2つ並べる）---
+  Widget _buildActionButtons() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+      child: Row(
+        children: [
+          _buildLikeButton(),
+          Expanded(child: _buildTalkButton()),
         ],
       ),
     );
@@ -828,18 +714,48 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     if (_likeStream == null || _isBlockedRelationship || !_peerExists) {
       return const SizedBox.shrink();
     }
+    const Color likeColor = Color(0xFFFF8A80);
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _likeStream,
       builder: (context, snap) {
         final bool isLiked = _optimisticLiked ?? (snap.data?.exists ?? false);
         return Padding(
-          padding: const EdgeInsets.only(left: 10),
-          child: GestureDetector(
-            onTap: _togglingLike ? null : () => _toggleLike(isLiked),
-            child: Icon(
-              isLiked ? Icons.thumb_up_alt : Icons.thumb_up_alt_outlined,
-              color: const Color(0xFFFF8A80),
-              size: 24,
+          padding: const EdgeInsets.only(right: 10),
+          child: Material(
+            color: isLiked ? likeColor : Colors.white,
+            shape: const StadiumBorder(
+              side: BorderSide(color: likeColor, width: 1.5),
+            ),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: _togglingLike ? null : () => _toggleLike(isLiked),
+              child: SizedBox(
+                height: 44,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isLiked
+                            ? Icons.thumb_up_alt
+                            : Icons.thumb_up_alt_outlined,
+                        size: 18,
+                        color: isLiked ? Colors.white : likeColor,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        isLiked ? 'いいね済み' : 'いいね',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: isLiked ? Colors.white : likeColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -847,7 +763,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     );
   }
 
-  Widget _buildTalkBar() {
+  Widget _buildTalkButton() {
     final bool disabled = !_peerExists || _isBlockedRelationship;
 
     final String label = !_peerExists
@@ -870,57 +786,60 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
     final bool grey = disabled || _nameMissing || _isMonthlyLimitReached;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(15, 25, 15, 0),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -5),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 15),
+    if (_loadingState) {
+      return const SizedBox(
+        height: 44,
+        child: Center(
           child: SizedBox(
-            width: double.infinity,
-            height: 54,
-            child: _loadingState
-                ? const Center(child: CircularProgressIndicator())
-                : ElevatedButton.icon(
-                    icon: _startingTalk
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.send, color: Colors.white),
-                    label: Text(
-                      label,
-                      style: const TextStyle(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 44,
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: grey ? Colors.grey[400] : AppColors.point,
+          disabledBackgroundColor: Colors.grey[400],
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _startingTalk
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
                         color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
                       ),
+                    )
+                  : const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                      color: Colors.white,
                     ),
-                    onPressed: onPressed,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: grey
-                          ? Colors.grey[400]
-                          : AppColors.point,
-                      disabledBackgroundColor: Colors.grey[400],
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(30),
-                      ),
-                    ),
-                  ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14.5,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -936,83 +855,408 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
   String _shortId(String id) => id.length >= 8 ? id.substring(0, 8) : id;
 
-  Widget _buildSectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(
-        title,
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-      ),
-    );
-  }
+  // ==========================================================================
+  // 見た目の部品（マイページと同じ、白い角丸カードのデザイン）
+  // ==========================================================================
 
-  Widget _buildContent(dynamic text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Text(
-        text.toString(),
-        style: const TextStyle(
-          fontSize: 15,
-          height: 1.5,
-          color: Colors.black87,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoContainer(List<Widget> children) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
-        decoration: BoxDecoration(
-          color: AppColors.gley,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Column(children: children),
-      ),
-    );
-  }
-
-  Widget _buildDetailTile(
-    IconData icon,
-    String label,
-    dynamic value, {
-    bool isValueSheet = false,
+  // 白い角丸のカード（左上にアイコン＋見出し）
+  Widget _card({
+    required IconData icon,
+    required String title,
+    required Widget child,
+    Widget? trailing,
   }) {
-    return ListTile(
-      visualDensity: const VisualDensity(horizontal: 0, vertical: -4),
-      minVerticalPadding: 0,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: Icon(icon, color: Colors.blueGrey, size: 20),
-      title: Text(
+    final Color point = AppColors.point;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.93),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: _kSoftShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 20, color: point),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: point,
+                  ),
+                ),
+              ),
+              if (trailing != null) trailing,
+            ],
+          ),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+
+  // 文章だけのカード（好きなこと・最近ハマっていること など）
+  Widget _textCard(IconData icon, String title, String text) {
+    return _card(
+      icon: icon,
+      title: title,
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 14.5, height: 1.6, color: _kText),
+      ),
+    );
+  }
+
+  // 水色の丸いラベル（タグ・好きなカテゴリー）
+  Widget _chip(String label) {
+    final Color point = AppColors.point;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: point.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
         label,
-        // 💡 基本情報と価値観シートで、文字の大きさ・太さ・色を統一する
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.bold,
-          color: Colors.black87,
-        ),
-      ),
-      subtitle: Text(
-        value.toString(),
-        style: const TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.normal,
-          color: Colors.black87,
+          color: point,
         ),
       ),
     );
   }
 
-  Widget _buildTag(String label, Color color) {
-    return Chip(
-      label: Text(label, style: TextStyle(fontSize: 13, color: color)),
-      backgroundColor: Colors.white,
-      side: BorderSide(color: color, width: 0.5),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+  Widget _chips(List<String> labels) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: labels.map(_chip).toList(),
     );
+  }
+
+  // 基本情報・価値観シートの1行（上に項目名、下に中身）
+  Widget _infoRow(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 18, color: AppColors.point),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: _kSubText,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: const TextStyle(fontSize: 14.5, color: _kText),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 自己紹介 ＋ 好きなこと（好きなカテゴリー）のカード
+  Widget _buildIntroCard(String? bio, List<String> categories) {
+    final Color point = AppColors.point;
+    Widget title(IconData icon, String text) => Row(
+      children: [
+        Icon(icon, size: 20, color: point),
+        const SizedBox(width: 8),
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w900,
+            color: point,
+          ),
+        ),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.93),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: _kSoftShadow,
+      ),
+      child: Stack(
+        children: [
+          // 右下のお花の飾り
+          Positioned(
+            right: -4,
+            bottom: -6,
+            child: Icon(
+              Icons.local_florist_outlined,
+              size: 30,
+              color: const Color(0xFFB9A8F0).withValues(alpha: 0.8),
+            ),
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (bio != null) ...[
+                  title(Icons.auto_awesome_outlined, '自己紹介'),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 24),
+                    child: Text(
+                      bio,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        height: 1.6,
+                        color: _kText,
+                      ),
+                    ),
+                  ),
+                ],
+                if (bio != null && categories.isNotEmpty)
+                  const SizedBox(height: 16),
+                if (categories.isNotEmpty) ...[
+                  title(Icons.star_rounded, '好きなこと'),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 28),
+                    child: _chips(categories),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // いちばん上：大きな写真（スワイプ）・名前・年齢・ID
+  Widget _buildHeader({
+    required List<Object> images,
+    required int cacheWidth,
+    required String name,
+    required String? age,
+    required String? gender,
+    required String? location,
+    required String fullId,
+    required VoidCallback onCopyId,
+  }) {
+    final List<String> sub = [
+      if (age != null) '$age歳',
+      if (location != null) location,
+    ];
+    // 💡 画面の横幅いっぱいの正方形
+    final double size = MediaQuery.sizeOf(context).width;
+
+    return SizedBox(
+      width: double.infinity,
+      child: Column(
+        children: [
+              // 💡 大きな写真（複数枚あるときは左右にスワイプ）
+              SizedBox(
+                width: size,
+                height: size,
+                // 💡 上下の角を少し丸くする
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: Stack(
+                    children: [
+                      PageView.builder(
+                        controller: _pageController,
+                        itemCount: images.isEmpty ? 1 : images.length,
+                        onPageChanged: (i) => setState(() => _currentPage = i),
+                        itemBuilder: (context, i) {
+                          if (images.isEmpty) {
+                            return Container(
+                              color: Colors.grey[200],
+                              child: Icon(
+                                Icons.person,
+                                size: 100,
+                                color: Colors.grey[400],
+                              ),
+                            );
+                          }
+                          return _photo(images[i], cacheWidth);
+                        },
+                      ),
+                      // 何枚目かの点
+                      if (images.length > 1)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 14,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: List.generate(
+                              images.length,
+                              (i) => AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                width: _currentPage == i ? 18 : 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(4),
+                                  color: _currentPage == i
+                                      ? Colors.white
+                                      : Colors.white.withValues(alpha: 0.55),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              // 名前 ＋ 性別
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: _kNavy,
+                        ),
+                      ),
+                    ),
+                    if (gender != null) ...[
+                      const SizedBox(width: 8),
+                      _GenderBadge(gender: gender),
+                    ],
+                  ],
+                ),
+              ),
+              if (sub.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  sub.join('・'),
+                  style: const TextStyle(fontSize: 14, color: _kText),
+                ),
+              ],
+              // ID（タップでコピー）
+              if (fullId.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onCopyId,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'ID: ${fullId.length >= 8 ? fullId.substring(0, 8) : fullId}',
+                          style: const TextStyle(
+                            color: _kSubText,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.copy, size: 12, color: _kSubText),
+                      ],
+                    ),
+                  ),
+                ),
+        ],
+      ),
+    );
+  }
+
+  // 下の項目（タグ・写真・好きなこと…価値観シート）をまとめて作る
+  List<Widget> _buildSections({
+    required List<Object> images,
+    required int cacheWidth,
+    required List<String> tags,
+    required String? hobby,
+    required String? recentInterest,
+    required String? idealFriend,
+    required String? holidayActivity,
+    required String? ngThings,
+    required List<Widget> basicInfo,
+    required List<MapEntry<String, String>> values,
+  }) {
+    return [
+      if (tags.isNotEmpty)
+        _card(icon: Icons.sell_rounded, title: 'タグ', child: _chips(tags)),
+      if (hobby != null)
+        _textCard(Icons.favorite_rounded, '好きなこと', hobby),
+      if (recentInterest != null)
+        _textCard(
+          Icons.local_fire_department_rounded,
+          '最近ハマっていること',
+          recentInterest,
+        ),
+      if (idealFriend != null)
+        _textCard(Icons.group_rounded, 'どんな友達が欲しい？', idealFriend),
+      if (holidayActivity != null)
+        _textCard(Icons.wb_sunny_rounded, '休日の過ごし方', holidayActivity),
+      if (ngThings != null)
+        _textCard(Icons.block_rounded, 'NGなこと・苦手なこと', ngThings),
+      if (basicInfo.isNotEmpty)
+        _card(
+          icon: Icons.person_rounded,
+          title: '基本情報',
+          child: Column(children: basicInfo),
+        ),
+      if (values.isNotEmpty)
+        _card(
+          icon: Icons.checklist_rounded,
+          title: 'ライフスタイル・価値観シート',
+          child: Column(
+            children: [
+              for (final e in values)
+                _infoRow(Icons.check_circle_outline, e.key, e.value),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  // 好きなカテゴリーを、プロフィール編集の選択肢と同じ順番で取り出す
+  List<String> _categoriesOf(dynamic raw) {
+    final Set<String> chosen = raw is List
+        ? raw.whereType<String>().toSet()
+        : <String>{};
+    return kFavoriteCategories.where(chosen.contains).toList();
   }
 }
 

@@ -12,6 +12,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/main.dart';
 import 'package:matching_app/screens/auth/identity_verification_screen.dart';
+import 'package:matching_app/screens/friends/friends_screen.dart';
 import 'package:matching_app/screens/profile/profile_setup_screen.dart';
 import 'package:matching_app/screens/settings/about_frendy_screen.dart';
 import 'package:matching_app/screens/settings/app_settings_screen.dart';
@@ -28,6 +29,37 @@ const String _kFunctionsRegion = 'asia-northeast1';
 // 限定バッジの見た目（ホーム画面と同じ色にそろえる）
 const Color _kSilverColor = Color(0xFF9E9E9E);
 const Color _kGoldColor = Color(0xFFFFB300);
+
+// 画面の文字色・影（トーク一覧・友達一覧とそろえる）
+const Color _kNavy = Color(0xFF34507A); // 名前・見出し
+const Color _kText = Color(0xFF4A5A70); // ふつうの文字
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const Color _kLine = Color(0xFFE6EEF8); // 区切り線
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 💡 ポイントの説明に使う数（サーバーの index.ts と同じ数にしておく）
+const int _kDailyPoints = 3; // 1日1回のログイン
+const int _kTalkPoints = 5; // 新しい人とトーク（1人につき）
+const int _kSeasonalThemePoints = 50; // 期間限定の着せ替え
+
+// ----------------------------------------------------------------------------
+// 💡 今日のログインを記録する（連続ログイン日数とポイントが増える）
+//    同じ日に何回呼んでも、サーバー側で1回分しか数えない。
+//    main.dart（アプリを開いたとき）とマイページから呼ぶ
+// ----------------------------------------------------------------------------
+Future<void> recordDailyLogin() async {
+  if (FirebaseAuth.instance.currentUser == null) return;
+  try {
+    await FirebaseFunctions.instanceFor(region: _kFunctionsRegion)
+        .httpsCallable('recordDailyLogin')
+        .call()
+        .timeout(const Duration(seconds: 15));
+  } catch (e) {
+    debugPrint('ログインの記録エラー: $e');
+  }
+}
 
 // 各ストアのサブスクリプション管理画面（解約はここで行う）
 final Uri _kAppleSubscriptionsUrl = Uri.parse(
@@ -52,8 +84,12 @@ class _MypageScreenState extends State<MypageScreen> {
 
   bool _busy = false; // ログアウト・退会の多重実行防止
 
-  // 💡 運営からの個別メッセージの未読数（「アプリ設定」の項目にバッジを出す）
+  // 💡 運営からの個別メッセージの未読数（歯車と「アプリ設定」にバッジを出す）
   late final Stream<int> _unreadStream = personalMessagesUnreadCount();
+
+  // 💡 友達の数。画面を開いたときに1回だけ数える
+  //    （連続ログイン日数とポイントは、自分のプロフィールから読むので数えなくてよい）
+  Future<int?>? _friendsCount;
 
   // 退会時の案内に使う（有料プランの人には、先に解約を案内する）
   String _plan = 'free';
@@ -67,7 +103,35 @@ class _MypageScreenState extends State<MypageScreen> {
           .collection('users')
           .doc(_uid)
           .snapshots();
+      _loadCounts();
+      recordDailyLogin(); // 日付が変わってからマイページを開いたときにも数える
     }
+  }
+
+  void _loadCounts() {
+    _friendsCount = _countFriends();
+  }
+
+  // 💡 友達の数は count() で数える（中身は読まないので安い）
+  Future<int?> _countFriends() async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_uid)
+          .collection('friends')
+          .count()
+          .get()
+          .timeout(const Duration(seconds: 15));
+      return snap.count;
+    } catch (e) {
+      debugPrint('友達の数の取得エラー: $e');
+      return null;
+    }
+  }
+
+  Future<void> _refresh() async {
+    setState(_loadCounts);
+    await Future.wait([_friendsCount!, recordDailyLogin()]);
   }
 
   void _showGlobalSnack(String message, {bool isError = false}) {
@@ -85,6 +149,11 @@ class _MypageScreenState extends State<MypageScreen> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
   }
 
+  int _intOf(dynamic v) => v is num ? v.toInt() : 0;
+
+  String? _text(dynamic v) =>
+      v is String && v.trim().isNotEmpty ? v.trim() : null;
+
   @override
   Widget build(BuildContext context) {
     // ログイン状態が切れた場合は main.dart の authStateChanges が
@@ -96,37 +165,10 @@ class _MypageScreenState extends State<MypageScreen> {
       );
     }
 
+    // 💡 PatternBackground はいつも同じ形で使う（読み込みが止まらないように）
     return PatternBackground(
       child: Scaffold(
         backgroundColor: AppColors.scaffoldBg,
-        appBar: AppBar(
-          backgroundColor: AppColors.appbarBg,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          title: const Text(
-            'マイページ',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
-          ),
-          centerTitle: true,
-          elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.black87),
-          actions: [
-            // 💡 着せ替え（紫・水色）を選ぶボタン
-            IconButton(
-              icon: Icon(Icons.palette_outlined, color: AppColors.point),
-              tooltip: '着せ替え',
-              onPressed: () => showColorStyleSheet(context),
-            ),
-            IconButton(
-              icon: const Icon(Icons.account_circle, color: Colors.black87),
-              tooltip: 'プロフィールを編集',
-              onPressed: () => _push(const ProfileSetupScreen()),
-            ),
-          ],
-        ),
         body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: _myStream,
           builder: (context, snapshot) {
@@ -144,10 +186,7 @@ class _MypageScreenState extends State<MypageScreen> {
                 images is List && images.isNotEmpty && images.first is String
                 ? images.first as String
                 : '';
-            final rawName = data['name'];
-            final String name = rawName is String && rawName.trim().isNotEmpty
-                ? rawName
-                : '名前未設定';
+            final String name = _text(data['name']) ?? '名前未設定';
             final rawBadge = data['badge'];
             final String badge = rawBadge == 'gold' || rawBadge == 'silver'
                 ? rawBadge as String
@@ -164,30 +203,55 @@ class _MypageScreenState extends State<MypageScreen> {
             } else {
               _plan = rawPlan is String ? rawPlan : 'free';
             }
+            // 💡 自己紹介：プロフィール編集の「自己紹介」欄（bio）の文章
+            final String? intro = _text(data['bio']);
+            // 💡 好きなこと：プロフィール編集の「好きなカテゴリー」で選んだもの
+            //    （編集画面の選択肢と同じ順番で並べる）
+            final rawCategories = data['favoriteCategories'];
+            final Set<String> chosen = rawCategories is List
+                ? rawCategories.whereType<String>().toSet()
+                : const {};
+            final List<String> categories = kFavoriteCategories
+                .where(chosen.contains)
+                .toList();
             final String fullId = _uid!;
             final String shortId = fullId.length >= 8
                 ? fullId.substring(0, 8)
                 : fullId;
 
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                return SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
+            return RefreshIndicator(
+              onRefresh: _refresh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.only(
+                  top: MediaQuery.of(context).padding.top,
+                  bottom: 28,
+                ),
+                child: Column(
+                  children: [
+                    _buildHeader(
+                      name: name,
+                      badge: badge,
+                      imageUrl: imageUrl,
+                      fullId: fullId,
+                      shortId: shortId,
                     ),
-                    child: IntrinsicHeight(
-                      child: _buildBody(
-                        name: name,
-                        badge: badge,
-                        fullId: fullId,
-                        shortId: shortId,
-                        imageUrl: imageUrl,
-                      ),
+                    const SizedBox(height: 12),
+                    _buildStats(
+                      loginStreak: _intOf(data['loginStreak']),
+                      points: _intOf(data['points']),
                     ),
-                  ),
-                );
-              },
+                    const SizedBox(height: 12),
+                    _buildIntroCard(intro, categories),
+                    const SizedBox(height: 14),
+                    _buildMainMenu(),
+                    const SizedBox(height: 14),
+                    _buildOtherMenu(),
+                    const SizedBox(height: 14),
+                    _buildAccountMenu(),
+                  ],
+                ),
+              ),
             );
           },
         ),
@@ -195,169 +259,644 @@ class _MypageScreenState extends State<MypageScreen> {
     );
   }
 
-  Widget _buildBody({
+  // ==========================================================================
+  // 上の部分（タイトル・写真・名前・編集ボタン）
+  // ==========================================================================
+  Widget _buildHeader({
     required String name,
     required String badge,
+    required String imageUrl,
     required String fullId,
     required String shortId,
-    required String imageUrl,
   }) {
-    return Column(
-      children: [
-        const SizedBox(height: 16),
+    final Color point = AppColors.point;
+    final Color sparkle = Colors.white.withValues(alpha: 0.9);
 
-        // --- プロフィール写真 ---
-        Center(
-          child: ClipOval(
-            child: Container(
-              width: 96,
-              height: 96,
-              color: Colors.grey[200],
-              // 💡 端末に画像を保存して使い回す（毎回ダウンロードしない）
-              child: imageUrl.startsWith('https://')
-                  ? CachedNetworkImage(
-                      imageUrl: imageUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 330,
-                      memCacheHeight: 330,
-                      placeholder: (context, url) => const Center(
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      errorWidget: (context, url, error) =>
-                          Icon(Icons.person, size: 50, color: Colors.grey[400]),
-                    )
-                  : Icon(Icons.person, size: 50, color: Colors.grey[400]),
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // --- 飾り（キラキラ・ハート・手書き風の文字）---
+        Positioned(
+          top: 6,
+          left: 150,
+          child: Icon(Icons.auto_awesome, size: 16, color: sparkle),
+        ),
+        Positioned(
+          top: 14,
+          right: 120,
+          child: Icon(Icons.star_rounded, size: 26, color: sparkle),
+        ),
+        Positioned(
+          top: 70,
+          left: 26,
+          child: Icon(Icons.favorite_border_rounded, size: 34, color: sparkle),
+        ),
+        Positioned(
+          top: 125,
+          left: 70,
+          child: Icon(Icons.auto_awesome, size: 14, color: sparkle),
+        ),
+        Positioned(
+          top: 175,
+          right: 36,
+          child: Icon(Icons.auto_awesome, size: 14, color: sparkle),
+        ),
+        Positioned(
+          top: 62,
+          right: 18,
+          child: Transform.rotate(
+            angle: -0.12,
+            child: Text(
+              '一緒に\nもっと楽しく♡',
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.3,
+                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w600,
+                color: point.withValues(alpha: 0.85),
+              ),
             ),
           ),
         ),
 
-        const SizedBox(height: 12),
+        // --- 中身 ---
+        Column(
+          children: [
+            // タイトル行：マイページ ／ 着せ替え・設定
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 4, 10, 0),
+              child: Row(
+                children: [
+                  Text(
+                    'マイページ',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: _kNavy.withValues(alpha: 0.9),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: Icon(Icons.palette_outlined, color: point),
+                    tooltip: '着せ替え',
+                    onPressed: () => showColorStyleSheet(context),
+                  ),
+                  StreamBuilder<int>(
+                    stream: _unreadStream,
+                    builder: (context, snapshot) {
+                      final int unread = snapshot.data ?? 0;
+                      return IconButton(
+                        tooltip: 'アプリ設定',
+                        onPressed: _busy
+                            ? null
+                            : () => _push(const AppSettingsScreen()),
+                        icon: Badge(
+                          isLabelVisible: unread > 0,
+                          smallSize: 9,
+                          child: Icon(
+                            Icons.settings_outlined,
+                            size: 28,
+                            color: point,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
 
-        // --- 名前 ＋ 限定バッジ ---
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
+            // プロフィール写真 ＋ カメラボタン
+            SizedBox(
+              width: 112,
+              height: 112,
+              child: Stack(
+                children: [
+                  Container(
+                    width: 112,
+                    height: 112,
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: _kSoftShadow,
+                    ),
+                    child: ClipOval(
+                      child: Container(
+                        color: Colors.grey[200],
+                        // 💡 端末に画像を保存して使い回す（毎回ダウンロードしない）
+                        child: imageUrl.startsWith('https://')
+                            ? CachedNetworkImage(
+                                imageUrl: imageUrl,
+                                fit: BoxFit.cover,
+                                memCacheWidth: 400,
+                                memCacheHeight: 400,
+                                placeholder: (context, url) => const Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                                errorWidget: (context, url, error) => Icon(
+                                  Icons.person,
+                                  size: 64,
+                                  color: Colors.grey[400],
+                                ),
+                              )
+                            : Icon(
+                                Icons.person,
+                                size: 64,
+                                color: Colors.grey[400],
+                              ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 2,
+                    child: Material(
+                      color: Colors.white,
+                      shape: const CircleBorder(),
+                      elevation: 2,
+                      shadowColor: const Color(0x335B8FCF),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _push(const ProfileSetupScreen()),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Icon(
+                            Icons.photo_camera_rounded,
+                            size: 17,
+                            color: point,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // 名前 ＋ 限定バッジ
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 40),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        color: _kNavy,
+                      ),
+                    ),
+                  ),
+                  if (badge.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    _BadgeIcon(badge: badge),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+
+            // キャッチコピー
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  '好きなことで繋がろう',
+                  style: TextStyle(fontSize: 14, color: _kText),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.favorite_rounded, size: 16, color: point),
+              ],
+            ),
+            const SizedBox(height: 2),
+
+            // ID表示 & コピー
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: fullId));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('ID: $shortId... をコピーしました'),
+                    behavior: SnackBarBehavior.floating,
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'ID: $shortId',
+                      style: const TextStyle(color: _kSubText, fontSize: 12),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.copy, size: 12, color: _kSubText),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // プロフィールを編集 ボタン（白い丸ボタン）
+            Material(
+              color: Colors.white.withValues(alpha: 0.92),
+              shape: const StadiumBorder(),
+              elevation: 0,
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: _busy ? null : () => _push(const ProfileSetupScreen()),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 7,
+                  ),
+                  decoration: const ShapeDecoration(
+                    shape: StadiumBorder(),
+                    shadows: _kSoftShadow,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.edit_rounded, size: 16, color: point),
+                      const SizedBox(width: 6),
+                      Text(
+                        'プロフィールを編集',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: point,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-              if (badge.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                _BadgeIcon(badge: badge),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
-
-        const SizedBox(height: 4),
-
-        // --- ID表示 & コピー ---
-        InkWell(
-          onTap: () {
-            Clipboard.setData(ClipboardData(text: fullId));
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('ID: $shortId... をコピーしました'),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 2),
-              ),
-            );
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'ID: $shortId',
-                style: const TextStyle(color: Colors.grey, fontSize: 14),
-              ),
-              const SizedBox(width: 4),
-              const Icon(Icons.copy, size: 14, color: Colors.grey),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 10),
-        const Divider(thickness: 1, height: 1),
-
-        // --- 設定項目 ---
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _buildSettingsItem(
-                icon: Icons.edit,
-                label: 'プロフィール編集',
-                onTap: () => _push(const ProfileSetupScreen()),
-              ),
-              _buildSettingsItem(
-                icon: Icons.card_membership,
-                label: 'サブスクリプション管理',
-                onTap: () => _push(const SubscriptionScreen()),
-              ),
-              _buildSettingsItem(
-                icon: Icons.verified_user,
-                label: '年齢確認・本人確認',
-                onTap: () => _push(const IdentityVerificationScreen()),
-              ),
-              StreamBuilder<int>(
-                stream: _unreadStream,
-                builder: (context, snapshot) => _buildSettingsItem(
-                  icon: Icons.settings,
-                  label: 'アプリ設定',
-                  unreadCount: snapshot.data ?? 0,
-                  onTap: () => _push(const AppSettingsScreen()),
-                ),
-              ),
-              _buildSettingsItem(
-                icon: Icons.info_outline,
-                label: 'Frendyの説明',
-                onTap: () => _push(const AboutFrendyScreen()),
-              ),
-              _buildSettingsItem(
-                icon: Icons.help_outline,
-                label: 'ヘルプ・お問い合わせ',
-                onTap: () => _push(const HelpSupportScreen()),
-              ),
-              _buildSettingsItem(
-                icon: Icons.privacy_tip_outlined,
-                label: 'プライバシーポリシー',
-                onTap: () => _push(const PrivacyPolicyScreen()),
-              ),
-              _buildSettingsItem(
-                icon: Icons.description_outlined,
-                label: '利用規約',
-                onTap: () => _push(const TermsOfServiceScreen()),
-              ),
-
-              const Divider(),
-
-              _buildSettingsItem(
-                icon: Icons.logout,
-                label: 'ログアウト',
-                labelColor: Colors.redAccent,
-                onTap: _logout,
-              ),
-              _buildSettingsItem(
-                icon: Icons.person_off,
-                label: '退会する',
-                labelColor: Colors.grey,
-                onTap: _showDeleteDialog,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
       ],
     );
+  }
+
+  // ==========================================================================
+  // 連続ログイン・ポイント・友達 の数（3つの白いカード）
+  // ==========================================================================
+  Widget _buildStats({required int loginStreak, required int points}) {
+    Widget card({
+      required IconData icon,
+      required String label,
+      required Widget number,
+      String? unit,
+      VoidCallback? onTap,
+    }) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: _WhiteCard(
+            radius: 18,
+            onTap: _busy ? null : onTap,
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+            child: Column(
+              children: [
+                Icon(icon, size: 18, color: AppColors.point),
+                const SizedBox(height: 1),
+                // 💡 数が大きくなっても、カードからはみ出さないように縮める
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    number,
+                    if (unit != null) ...[
+                      const SizedBox(width: 2),
+                      Text(
+                        unit,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: _kNavy,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                ),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.point,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Text bigNumber(String text) => Text(
+      text,
+      maxLines: 1,
+      style: const TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w900,
+        color: _kNavy,
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 30),
+      child: Row(
+        children: [
+          card(
+            icon: Icons.local_fire_department_rounded,
+            label: '連続ログイン',
+            number: bigNumber('$loginStreak'),
+            unit: '日',
+            onTap: () => _showStatInfo(
+              '連続ログイン',
+              '毎日アプリを開くと、連続ログイン日数が増えます。\n'
+                  '1日でも空くと、1日目からやり直しになります。',
+            ),
+          ),
+          card(
+            icon: Icons.stars_rounded,
+            label: 'ポイント',
+            number: bigNumber('$points'),
+            unit: 'pt',
+            onTap: () => _showStatInfo(
+              'ポイント',
+              '・毎日ログインすると $_kDailyPoints ポイント（1日1回）\n'
+                  '・新しい人とトークすると、1人につき $_kTalkPoints ポイント\n\n'
+                  '$_kSeasonalThemePoints ポイントで、期間限定の着せ替えが手に入ります！',
+            ),
+          ),
+          card(
+            icon: Icons.group_rounded,
+            label: '友達',
+            number: FutureBuilder<int?>(
+              future: _friendsCount,
+              builder: (context, snap) => bigNumber(
+                snap.connectionState != ConnectionState.done
+                    ? '…'
+                    : (snap.data == null ? '–' : '${snap.data}'),
+              ),
+            ),
+            onTap: () => _push(const FriendsScreen()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 連続ログイン・ポイントのカードを押したときの説明
+  void _showStatInfo(String title, String message) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: Text(message, style: const TextStyle(height: 1.6)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================================================
+  // 自己紹介 ＋ 好きなこと
+  // ==========================================================================
+  Widget _buildIntroCard(String? intro, List<String> categories) {
+    final Color point = AppColors.point;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: _WhiteCard(
+        radius: 26,
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+        child: Stack(
+          children: [
+            // 右下のお花の飾り
+            Positioned(
+              right: -4,
+              bottom: -6,
+              child: Icon(
+                Icons.local_florist_outlined,
+                size: 30,
+                color: const Color(0xFFB9A8F0).withValues(alpha: 0.8),
+              ),
+            ),
+            SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome_outlined, size: 20, color: point),
+                      const SizedBox(width: 8),
+                      Text(
+                        '自己紹介',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: point,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 24),
+                    child: Text(
+                      intro ?? 'まだ自己紹介がありません。\n「プロフィールを編集」から書いてみよう！',
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.6,
+                        color: intro == null ? _kSubText : _kText,
+                      ),
+                    ),
+                  ),
+
+                  // --- 好きなこと（選んだ好きなカテゴリー。選んでいなければ空欄）---
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Icon(Icons.star_rounded, size: 20, color: point),
+                      const SizedBox(width: 8),
+                      Text(
+                        '好きなこと',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: point,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (categories.isNotEmpty) const SizedBox(height: 10),
+                  if (categories.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 28),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final t in categories)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: point.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                t,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: point,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================================================
+  // メニュー（白いカードの中に、線で区切って並べる）
+  // ==========================================================================
+  Widget _menuCard(List<Widget> items) {
+    final children = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      if (i > 0) {
+        children.add(
+          const Divider(height: 1, thickness: 1, indent: 56, color: _kLine),
+        );
+      }
+      children.add(items[i]);
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: _WhiteCard(
+        radius: 24,
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Column(children: children),
+      ),
+    );
+  }
+
+  Widget _buildMainMenu() {
+    return _menuCard([
+      _buildSettingsItem(
+        icon: Icons.person_outline_rounded,
+        label: 'プロフィール編集',
+        onTap: () => _push(const ProfileSetupScreen()),
+      ),
+      _buildSettingsItem(
+        icon: Icons.favorite_border_rounded,
+        label: 'いいねしたユーザー',
+        onTap: () => _push(const FriendsScreen(initialTab: 'likes')),
+      ),
+      _buildSettingsItem(
+        icon: Icons.directions_walk_rounded,
+        label: '足跡',
+        onTap: () => _push(const FriendsScreen(initialTab: 'footprints')),
+      ),
+      _buildSettingsItem(
+        icon: Icons.workspace_premium_rounded,
+        label: '料金プラン・会員情報',
+        onTap: () => _push(const SubscriptionScreen()),
+      ),
+      _buildSettingsItem(
+        icon: Icons.verified_user_outlined,
+        label: '年齢確認・本人確認',
+        onTap: () => _push(const IdentityVerificationScreen()),
+      ),
+      _buildSettingsItem(
+        icon: Icons.help_outline_rounded,
+        label: 'ヘルプ・お問い合わせ',
+        onTap: () => _push(const HelpSupportScreen()),
+      ),
+    ]);
+  }
+
+  Widget _buildOtherMenu() {
+    return _menuCard([
+      StreamBuilder<int>(
+        stream: _unreadStream,
+        builder: (context, snapshot) => _buildSettingsItem(
+          icon: Icons.settings_outlined,
+          label: 'アプリ設定',
+          unreadCount: snapshot.data ?? 0,
+          onTap: () => _push(const AppSettingsScreen()),
+        ),
+      ),
+      _buildSettingsItem(
+        icon: Icons.info_outline_rounded,
+        label: 'Frendyの説明',
+        onTap: () => _push(const AboutFrendyScreen()),
+      ),
+      _buildSettingsItem(
+        icon: Icons.shield_outlined,
+        label: 'プライバシーポリシー',
+        onTap: () => _push(const PrivacyPolicyScreen()),
+      ),
+      _buildSettingsItem(
+        icon: Icons.description_outlined,
+        label: '利用規約',
+        onTap: () => _push(const TermsOfServiceScreen()),
+      ),
+    ]);
+  }
+
+  Widget _buildAccountMenu() {
+    return _menuCard([
+      _buildSettingsItem(
+        icon: Icons.logout_rounded,
+        label: 'ログアウト',
+        labelColor: Colors.redAccent,
+        iconColor: Colors.redAccent,
+        onTap: _logout,
+      ),
+      _buildSettingsItem(
+        icon: Icons.person_off_outlined,
+        label: '退会する',
+        labelColor: _kSubText,
+        iconColor: _kSubText,
+        onTap: _showDeleteDialog,
+      ),
+    ]);
   }
 
   Widget _buildSettingsItem({
@@ -365,38 +904,49 @@ class _MypageScreenState extends State<MypageScreen> {
     required String label,
     required VoidCallback onTap,
     int unreadCount = 0,
-    Color labelColor = Colors.black87,
+    Color labelColor = _kText,
+    Color? iconColor,
   }) {
-    return ListTile(
-      dense: true,
-      visualDensity: const VisualDensity(horizontal: 0, vertical: -1),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: Icon(icon, color: Colors.grey[600]),
-      title: Text(label, style: TextStyle(color: labelColor, fontSize: 16)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 未読の運営メッセージがあるときだけ、赤い数字を出す
-          if (unreadCount > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.red,
-                borderRadius: BorderRadius.circular(10),
-              ),
+    return InkWell(
+      onTap: _busy ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 14, 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: iconColor ?? AppColors.point),
+            const SizedBox(width: 14),
+            Expanded(
               child: Text(
-                unreadCount >= 20 ? '20+' : '$unreadCount',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
+                label,
+                style: TextStyle(
+                  color: labelColor,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          const Icon(Icons.chevron_right, color: Colors.grey),
-        ],
+            // 未読の運営メッセージがあるときだけ、赤い数字を出す
+            if (unreadCount > 0)
+              Container(
+                margin: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.red,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  unreadCount >= 20 ? '20+' : '$unreadCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            const Icon(Icons.chevron_right_rounded, color: _kSubText),
+          ],
+        ),
       ),
-      onTap: _busy ? null : onTap,
     );
   }
 
@@ -670,6 +1220,40 @@ class _MypageScreenState extends State<MypageScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 白い角丸カード（少し透けて、やわらかい影つき）
+// ----------------------------------------------------------------------------
+class _WhiteCard extends StatelessWidget {
+  const _WhiteCard({
+    required this.child,
+    this.radius = 22,
+    this.padding = EdgeInsets.zero,
+    this.onTap,
+  });
+
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final border = BorderRadius.circular(radius);
+    return Container(
+      decoration: BoxDecoration(borderRadius: border, boxShadow: _kSoftShadow),
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.93),
+        borderRadius: border,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
   }
 }
 

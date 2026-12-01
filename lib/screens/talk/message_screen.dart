@@ -79,6 +79,13 @@ void _toast(BuildContext context, String message, {bool isError = false}) {
     );
 }
 
+// 見た目の色（文字色とカードの影）
+const Color _kNavy = Color(0xFF34507A); // 名前
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
 bool _isNameInvalid(String name) =>
     name.trim().isEmpty || name.trim() == '名前未設定';
 
@@ -214,6 +221,17 @@ class _MessageScreenState extends State<MessageScreen> {
   final Map<String, Timestamp?> _locallyHidden = {};
   final Set<String> _locallyBlocked = {};
 
+  // 見た目の切り替え
+  String _filter = 'all'; // 'all'（すべて）/ 'like'（いいね）/ 'request'（申請できる）
+
+  // 💡 自分がいいねした相手（「いいね」を選んだときに1回だけ読む）
+  Set<String>? _likedIds;
+  bool _likedLoading = false;
+  bool _likedFailed = false;
+  bool _showSearch = false;
+  String _nameQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -252,6 +270,7 @@ class _MessageScreenState extends State<MessageScreen> {
   @override
   void dispose() {
     _mySub?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -263,6 +282,33 @@ class _MessageScreenState extends State<MessageScreen> {
         .orderBy('lastMessageTime', descending: true)
         .limit(_limit)
         .snapshots();
+  }
+
+  // 💡 自分がいいねした相手のIDを読む（users/{自分}/likes）。
+  //    「いいね」を最初に選んだときに1回だけ読み、あとは使い回す
+  static const int _kMaxLikes = 1000;
+  Future<void> _loadLikedIds() async {
+    if (_likedIds != null || _likedLoading) return;
+    setState(() {
+      _likedLoading = true;
+      _likedFailed = false;
+    });
+    try {
+      final snap = await _db
+          .collection('users')
+          .doc(_myId)
+          .collection('likes')
+          .limit(_kMaxLikes)
+          .get()
+          .timeout(_kNetworkTimeout);
+      if (!mounted) return;
+      setState(() => _likedIds = snap.docs.map((d) => d.id).toSet());
+    } catch (e) {
+      debugPrint('いいねした相手の取得エラー: $e');
+      if (mounted) setState(() => _likedFailed = true);
+    } finally {
+      if (mounted) setState(() => _likedLoading = false);
+    }
   }
 
   // 💡 一覧の末尾が表示されたら30件追加で読む。
@@ -334,26 +380,162 @@ class _MessageScreenState extends State<MessageScreen> {
     return PatternBackground(
       child: Scaffold(
         backgroundColor: AppColors.scaffoldBg,
-        appBar: AppBar(
-          backgroundColor: AppColors.appbarBg,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          title: const Text(
-            'トーク一覧',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _buildHeader(),
+              if (_showSearch) _buildNameSearch(),
+              if (_ageStatus == 'verified') _buildFilterPills(),
+              Expanded(child: _buildBody()),
+            ],
           ),
-          centerTitle: true,
-          elevation: 0,
         ),
-        body: _buildBody(),
+      ),
+    );
+  }
+
+  // --- いちばん上：frendy のロゴと、名前で探すボタン ---
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 14, 12, 6),
+      child: Row(
+        children: [
+          Text(
+            'frendy',
+            style: TextStyle(
+              fontSize: 36,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              fontStyle: FontStyle.italic,
+              letterSpacing: -0.5,
+              color: AppColors.point,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Transform.rotate(
+            angle: 0.2,
+            child: Icon(
+              Icons.favorite_border_rounded,
+              color: AppColors.point,
+              size: 26,
+            ),
+          ),
+          const Spacer(),
+          // 💡 トークの相手を名前で探す（押すたびに検索欄を出す・しまう）
+          IconButton(
+            tooltip: '名前で探す',
+            icon: Icon(
+              _showSearch ? Icons.close_rounded : Icons.search_rounded,
+              color: AppColors.point,
+              size: 30,
+            ),
+            onPressed: () => setState(() {
+              _showSearch = !_showSearch;
+              if (!_showSearch) {
+                _nameQuery = '';
+                _searchController.clear();
+              }
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNameSearch() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+      child: Container(
+        height: 46,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: _kSoftShadow,
+        ),
+        child: TextField(
+          controller: _searchController,
+          autofocus: true,
+          onChanged: (v) => setState(() => _nameQuery = v.trim()),
+          style: const TextStyle(fontSize: 15, color: _kNavy),
+          decoration: const InputDecoration(
+            hintText: '名前で探す',
+            hintStyle: TextStyle(color: _kSubText, fontSize: 14),
+            border: InputBorder.none,
+            prefixIcon: Icon(Icons.search_rounded, color: _kSubText),
+            contentPadding: EdgeInsets.symmetric(vertical: 12),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- 「すべて」「未読」「申請できる」の切り替え ---
+  Widget _buildFilterPills() {
+    Widget pill(String value, IconData icon, String label) {
+      final bool selected = _filter == value;
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Material(
+            color: selected ? AppColors.point : Colors.white,
+            borderRadius: BorderRadius.circular(30),
+            elevation: 0,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(30),
+              onTap: () {
+                setState(() => _filter = value);
+                if (value == 'like') _loadLikedIds();
+              },
+              child: Container(
+                height: 36,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(30),
+                  boxShadow: selected ? null : _kSoftShadow,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 16,
+                      color: selected ? Colors.white : _kSubText,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: selected ? Colors.white : _kSubText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+      child: Row(
+        children: [
+          pill('all', Icons.chat_bubble_rounded, 'すべて'),
+          pill('like', Icons.favorite_border_rounded, 'いいね'),
+          pill('request', Icons.person_add_alt_1_rounded, '申請できる'),
+        ],
       ),
     );
   }
 
   Widget _buildBody() {
     if (_myId.isEmpty) return const Center(child: Text('ログインが必要です'));
-    if (!_profileLoaded)
+    if (!_profileLoaded) {
       return const Center(child: CircularProgressIndicator());
+    }
     if (_ageStatus != 'verified') return _buildVerificationPrompt();
     return _buildRoomList();
   }
@@ -470,24 +652,59 @@ class _MessageScreenState extends State<MessageScreen> {
           builder: (context, fetchSnap) {
             final bool loadingPeers =
                 fetchSnap.connectionState != ConnectionState.done;
-            final visible = rooms
-                .where((r) => _peers.containsKey(r.peerId))
-                .toList();
+            final query = _nameQuery.toLowerCase();
+            final visible = rooms.where((r) {
+              final peer = _peers[r.peerId];
+              if (peer == null) return false;
+              if (_filter == 'like' && !(_likedIds?.contains(r.peerId) ?? false)) {
+                return false;
+              }
+              if (_filter == 'request' && !r.canSendRequest) return false;
+              if (query.isNotEmpty &&
+                  !peer.name.toLowerCase().contains(query)) {
+                return false;
+              }
+              return true;
+            }).toList();
+            final bool filtering = _filter != 'all' || query.isNotEmpty;
+
+            // 「いいね」の相手を読み込み中・失敗したとき
+            if (_filter == 'like' && _likedIds == null) {
+              if (_likedFailed) {
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        '読み込みに失敗しました',
+                        style: TextStyle(color: _kSubText),
+                      ),
+                      TextButton(
+                        onPressed: _loadLikedIds,
+                        child: const Text('再読み込み'),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return const Center(child: CircularProgressIndicator());
+            }
 
             if (visible.isEmpty && loadingPeers) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (visible.isEmpty && !hasMore) {
-              return const Center(
+            if (visible.isEmpty && (!hasMore || filtering)) {
+              return Center(
                 child: Text(
-                  'まだトークがありません🌿',
-                  style: TextStyle(color: Colors.grey),
+                  filtering ? '当てはまるトークはありません' : 'まだトークがありません🌿',
+                  style: const TextStyle(color: _kSubText),
                 ),
               );
             }
 
             return ListView.builder(
-              itemCount: visible.length + (hasMore ? 1 : 0),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              itemCount: visible.length + (hasMore && !filtering ? 1 : 0),
               itemBuilder: (context, index) {
                 if (index >= visible.length) {
                   _loadMore(); // 末尾まで来たら次の30件を読み込む
@@ -512,6 +729,7 @@ class _MessageScreenState extends State<MessageScreen> {
     );
   }
 
+  // トーク1件ぶんの白いカード
   Widget _buildRoomTile(_Room room, _Peer peer) {
     final String preview = room.lastMessage.isEmpty
         ? 'メッセージはありません'
@@ -519,59 +737,177 @@ class _MessageScreenState extends State<MessageScreen> {
               ? 'あなた: ${room.lastMessage}'
               : room.lastMessage);
 
-    return ListTile(
-      contentPadding: const EdgeInsets.only(left: 16, right: 8),
-      leading: CircleAvatar(
-        radius: 28,
-        backgroundColor: Colors.grey[200],
-        // 💡 一度読んだアイコンは端末に保存し、次回からダウンロードしない
-        backgroundImage: peer.imageUrl.isNotEmpty
-            ? ResizeImage(CachedNetworkImageProvider(peer.imageUrl), width: 168)
-            : null,
-        onBackgroundImageError: peer.imageUrl.isNotEmpty ? (_, __) {} : null,
-        child: peer.imageUrl.isEmpty
-            ? const Icon(Icons.person, color: Colors.grey)
-            : null,
-      ),
-      title: Text(
-        peer.name,
-        style: const TextStyle(fontWeight: FontWeight.bold),
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 💡 お互いが4通以上送ったときだけ表示（条件はサーバー側でも再確認する）
-          if (room.canSendRequest)
-            _FriendRequestButton(
-              key: ValueKey('req_${room.peerId}'),
-              myId: _myId,
-              myName: _myName,
-              peerId: room.peerId,
-              peerName: peer.name,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: _kSoftShadow,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TalkScreen(
+                    userName: peer.name,
+                    peerId: room.peerId,
+                    peerImageUrl: peer.imageUrl,
+                  ),
+                ),
+              );
+            },
+            // 💡 長押しでも、通報・ブロック・非表示のメニューを出す
+            onLongPress: () => _showActionSheet(room, peer),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: AppColors.bgblue,
+                    // 💡 一度読んだアイコンは端末に保存し、次回からダウンロードしない
+                    backgroundImage: peer.imageUrl.isNotEmpty
+                        ? ResizeImage(
+                            CachedNetworkImageProvider(peer.imageUrl),
+                            width: 156,
+                          )
+                        : null,
+                    onBackgroundImageError: peer.imageUrl.isNotEmpty
+                        ? (_, __) {}
+                        : null,
+                    child: peer.imageUrl.isEmpty
+                        ? Icon(Icons.person_rounded, color: AppColors.point)
+                        : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // 名前 ＋ 時刻 ＋ メニュー
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                peer.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: _kNavy,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _formatTime(room.lastTime),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: _kSubText,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 30,
+                              height: 24,
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                iconSize: 18,
+                                tooltip: 'メニュー',
+                                icon: const Icon(
+                                  Icons.more_vert_rounded,
+                                  color: _kSubText,
+                                ),
+                                onPressed: () => _showActionSheet(room, peer),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        // 最新のメッセージ ＋ 未読の数
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                preview,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: _kSubText,
+                                ),
+                              ),
+                            ),
+                            if (room.unreadCount > 0)
+                              Container(
+                                margin: const EdgeInsets.only(left: 8, right: 6),
+                                constraints: const BoxConstraints(
+                                  minWidth: 20,
+                                  minHeight: 20,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppColors.point,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  room.unreadCount > 99
+                                      ? '99+'
+                                      : '${room.unreadCount}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        // 💡 お互いが4通以上送ったときだけ表示（条件はサーバー側でも再確認する）
+                        if (room.canSendRequest)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: _FriendRequestButton(
+                              key: ValueKey('req_${room.peerId}'),
+                              myId: _myId,
+                              myName: _myName,
+                              peerId: room.peerId,
+                              peerName: peer.name,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          const SizedBox(width: 6),
-          _TimeBadge(time: room.lastTime, unreadCount: room.unreadCount),
-          IconButton(
-            icon: const Icon(Icons.more_vert, color: Colors.grey),
-            onPressed: () => _showActionSheet(room, peer),
           ),
-        ],
+        ),
       ),
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TalkScreen(
-              userName: peer.name,
-              peerId: room.peerId,
-              peerImageUrl: peer.imageUrl,
-            ),
-          ),
-        );
-      },
     );
+  }
+
+  // 時刻の表示（今日なら「12:34」、昨日なら「昨日」、1週間以内なら曜日）
+  String _formatTime(Timestamp? t) {
+    if (t == null) return '';
+    final d = t.toDate();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
+    if (diff == 1) return '昨日';
+    if (diff < 7) return '${const ['月', '火', '水', '木', '金', '土', '日'][d.weekday - 1]}曜日';
+    if (d.year == now.year) return '${d.month}/${d.day}';
+    return '${d.year}/${d.month}/${d.day}';
   }
 
   // --- アクションシート ---
@@ -928,57 +1264,6 @@ class _FriendRequestButtonState extends State<_FriendRequestButton> {
           },
         );
       },
-    );
-  }
-}
-
-// ----------------------------------------------------------------------------
-// 時刻と未読バッジ
-// ----------------------------------------------------------------------------
-class _TimeBadge extends StatelessWidget {
-  const _TimeBadge({required this.time, required this.unreadCount});
-
-  final Timestamp? time;
-  final int unreadCount;
-
-  String _format(DateTime d) {
-    final now = DateTime.now();
-    if (d.year == now.year && d.month == now.month && d.day == now.day) {
-      return '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
-    }
-    if (d.year == now.year) return '${d.month}/${d.day}';
-    return '${d.year}/${d.month}/${d.day}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (time == null) return const SizedBox.shrink();
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          _format(time!.toDate()),
-          style: const TextStyle(fontSize: 11, color: Colors.grey),
-        ),
-        if (unreadCount > 0)
-          Container(
-            margin: const EdgeInsets.only(top: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.red,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              unreadCount > 99 ? '99+' : '$unreadCount',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

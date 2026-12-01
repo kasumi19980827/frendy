@@ -24,6 +24,13 @@ final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
 //    （Apple は「メールを非公開」でも Apple が中継アドレスを保証している）
 const Set<String> _trustedProviders = {'google.com', 'apple.com'};
 
+// 💡 広場（みんなの掲示板）のタブを表示するか
+//    false：下のタブに広場を出さない（今はこちら）
+//    true ：下のタブに広場を出す
+//    ※ 広場のコード（board_screen.dart）・ルール・Cloud Functions はそのまま残してあるので、
+//      復活させたいときは、ここを true に変えるだけでOK
+const bool kShowBoard = false;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -157,29 +164,21 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
-    // 💡 保存してある着せ替えを読み込む
-    //    （まだ一度も選んでいない人には「背景を選んでください」を出す）
+    // 💡 保存してある着せ替えを読み込む（選んでいない人は水色のまま）
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid != null) _loadColorStyle(uid);
+    if (uid != null) {
+      ColorStyleController.instance.loadFor(uid);
+      // 💡 今日のログインを記録する（連続ログイン日数とポイント）
+      recordDailyLogin();
+    }
     _pages = const [
       HomeScreen(),
       SearchScreen(),
-      BoardScreen(), // 広場
+      if (kShowBoard) BoardScreen(), // 広場（kShowBoard が true のときだけ）
       MessageScreen(),
       FriendsScreen(),
       MypageScreen(),
     ];
-  }
-
-  /// 💡 保存してある着せ替えを読み込み、まだ選んでいない人には
-  ///    「背景を選んでください」のモーダルを出す
-  Future<void> _loadColorStyle(String uid) async {
-    final needsChoice = await ColorStyleController.instance.loadFor(uid);
-    if (!needsChoice || !mounted) return;
-    // 画面ができあがってから出す
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) showFirstColorStyleSheet(context);
-    });
   }
 
   @override
@@ -206,7 +205,12 @@ class _MyHomePageState extends State<MyHomePage> {
         items: const [
           BottomNavigationBarItem(icon: _NavIcon(Icons.home), label: 'ホーム'),
           BottomNavigationBarItem(icon: _NavIcon(Icons.search), label: '探す'),
-          BottomNavigationBarItem(icon: _NavIcon(Icons.campaign), label: '広場'),
+          // 広場（kShowBoard が true のときだけ表示）
+          if (kShowBoard)
+            BottomNavigationBarItem(
+              icon: _NavIcon(Icons.campaign),
+              label: '広場',
+            ),
           // 💡 新しいメッセージ（未読）があると、アイコンの右上に赤い数字が出る
           BottomNavigationBarItem(
             icon: _NavIcon(Icons.forum, badge: _NavBadge.talk),

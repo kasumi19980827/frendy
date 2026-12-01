@@ -1,13 +1,16 @@
-import 'dart:math' as math;
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 // ============================================================================
-// アプリ全体の色（着せ替え：10種類からユーザーが選べる）
+// アプリ全体の色（着せ替え）
 //
-//   カラー：水色（最初の色）・むらさき・ピンク・グリーン・ベージュ
-//   もよう：チェック・水玉・ドリーム・ゆるかわ・パステル
+//   今は「雲」「雪」「タイル」の3種類（どれも画像を使う）
+//   画像：assets/images/cloud_bg.jpg ／ snow_bg.jpg ／ tile_bg.jpg
+//   💡 あとで着せ替えを増やすときは、ColorStyle に名前を足して、
+//      _palettes に色のセットを足す
+//
+// 💡 「雲」は画像を使う着せ替え（assets/images/cloud_bg.jpg）。
+//    pubspec.yaml の flutter: → assets: に - assets/images/ の登録が必要
 //
 // 💡 もようは、上のバー（AppBar）にだけ表示する。
 //    AppBar に flexibleSpace: const AppBarPattern() を足すと表示される。
@@ -24,35 +27,19 @@ import 'package:flutter/material.dart';
 // ============================================================================
 
 enum ColorStyle {
-  // カラー
-  mint,
-  lavender,
-  pink,
-  green,
-  beige,
-  // もよう
-  checker,
-  dots,
-  dreamy,
-  yurukawa,
-  watercolor,
+  cloud,
+  snow,
+  tile,
 }
 
 /// 背景のもようの種類
-enum BgPattern { none, checker, dots, dreamy, yurukawa, watercolor }
+enum BgPattern { none, cloud, snow, tile }
 
 extension ColorStyleInfo on ColorStyle {
   String get label => switch (this) {
-    ColorStyle.mint => '水色',
-    ColorStyle.lavender => 'むらさき',
-    ColorStyle.pink => 'ピンク',
-    ColorStyle.green => 'グリーン',
-    ColorStyle.beige => 'ベージュ',
-    ColorStyle.checker => 'チェック',
-    ColorStyle.dots => '水玉',
-    ColorStyle.dreamy => 'ドリーム',
-    ColorStyle.yurukawa => 'ゆるかわ',
-    ColorStyle.watercolor => 'パステル',
+    ColorStyle.cloud => '雲',
+    ColorStyle.snow => '雪',
+    ColorStyle.tile => 'タイル',
   };
 
   /// 選ぶ画面に出す見本の色
@@ -86,6 +73,8 @@ class _Palette {
     this.base2,
     this.mark = const Color(0x00000000),
     this.mark2 = const Color(0x00000000),
+    this.image,
+    this.imageAlignment = Alignment.topCenter,
   });
 
   final Color primary; // テーマの基本色
@@ -109,211 +98,101 @@ class _Palette {
   final Color? base2; // グラデーションの2色目（ないときは単色）
   final Color mark; // もようの色1
   final Color mark2; // もようの色2
+  final String? image; // 背景に使う画像（画像の着せ替えのときだけ）
+  final Alignment imageAlignment; // 画像のどこをそろえて表示するか（ふつうは上）
 }
 
 const Map<ColorStyle, _Palette> _palettes = {
-  // 水色（パステルミント）
-  ColorStyle.mint: _Palette(
-    primary: Color(0xFF8ED9D3),
-    point: Color(0xFF56BFB8),
-    button: Color(0xFF7ACFC9),
-    bg: Color(0xFF7ACFC9),
-    bgblue: Color(0xFFD6F1EF),
-    gley: Color(0xFFF0FAF9),
-    blue: Color(0xFFEEF7FF),
-    appbar: Color.fromARGB(215, 219, 245, 243),
-    appbarText: Color(0xFF3E6664),
-    txt: Color(0xFF8A9E9C),
-    tag: Color(0xFF4A9C97),
-    pink: Color(0xFFF7A1B5),
-    bgpink: Color(0x33F7A1B5),
-    green: Color(0xFF6CC4A1),
-  ),
-  // むらさき（ゆるかわラベンダー）
-  ColorStyle.lavender: _Palette(
-    primary: Color(0xFFB59CF0),
-    point: Color(0xFFA98BEA),
-    button: Color(0xFFB59CF0),
-    bg: Color(0xFFB59CF0),
-    bgblue: Color(0xFFE8DEFF),
-    gley: Color(0xFFF6F2FF),
-    blue: Color(0xFFEFF4FF),
-    appbar: Color(0xFFFBF8FF),
-    appbarText: Color(0xFF5B4E77),
-    txt: Color(0xFF8E84A3),
-    tag: Color(0xFF8E7CB8),
-    pink: Color(0xFFF48FB8),
-    bgpink: Color(0x33F48FB8),
-    green: Color(0xFF7CC8A8),
-  ),
-  // ピンク（さくら）
-  ColorStyle.pink: _Palette(
-    primary: Color(0xFFF7A8C4),
-    point: Color(0xFFEE86AE),
-    button: Color(0xFFF4A0BF),
-    bg: Color(0xFFF4A0BF),
-    bgblue: Color(0xFFFADCE8),
-    gley: Color(0xFFFFF4F8),
-    blue: Color(0xFFFDEFF5),
-    appbar: Color(0xFFFFF8FB),
-    appbarText: Color(0xFF6E4A5C),
-    txt: Color(0xFFA4889A),
-    tag: Color(0xFFC0698F),
-    pink: Color(0xFFFF9AA2),
-    bgpink: Color(0x33FF9AA2),
-    green: Color(0xFF7CC8A8),
-  ),
-  // グリーン（リーフ）
-  ColorStyle.green: _Palette(
-    primary: Color(0xFF9FD3A4),
-    point: Color(0xFF6DBA78),
-    button: Color(0xFF88C892),
-    bg: Color(0xFF88C892),
-    bgblue: Color(0xFFD9F0DC),
-    gley: Color(0xFFF2FAF3),
-    blue: Color(0xFFEEF7F0),
-    appbar: Color(0xFFF6FBF6),
-    appbarText: Color(0xFF3D5E42),
-    txt: Color(0xFF8A9E8C),
-    tag: Color(0xFF4E9A5A),
-    pink: Color(0xFFF4A3B4),
-    bgpink: Color(0x33F4A3B4),
-    green: Color(0xFF6DBA78),
-  ),
-  // ベージュ（カフェラテ）
-  ColorStyle.beige: _Palette(
-    primary: Color(0xFFD9BC9A),
-    point: Color(0xFFC49A6C),
-    button: Color(0xFFD2B08A),
-    bg: Color(0xFFD2B08A),
-    bgblue: Color(0xFFF1E4D3),
-    gley: Color(0xFFFBF6EF),
-    blue: Color(0xFFF7F1E8),
-    appbar: Color(0xFFFCF8F2),
-    appbarText: Color(0xFF5E4B38),
-    txt: Color(0xFFA08E7C),
-    tag: Color(0xFFA57C52),
-    pink: Color(0xFFE8A0A0),
-    bgpink: Color(0x33E8A0A0),
-    green: Color(0xFF8BB89A),
-  ),
-
-  // ---------------- ここから「もよう」 ----------------
-
-  // チェック（白と水色のタイル）
-  ColorStyle.checker: _Palette(
-    primary: Color(0xFF8CC4F2),
-    point: Color(0xFF4FA3EE),
-    button: Color(0xFF6FB4F0),
-    bg: Color(0xFF6FB4F0),
-    bgblue: Color(0xFFDDEFFC),
-    gley: Color(0xFFF2F8FE),
+  // 雲（水色の空に、白い雲とハート・キラキラ）※画像を使う
+  ColorStyle.cloud: _Palette(
+    primary: Color(0xFF8DB9EE),
+    point: Color(0xFF6FA6E8),
+    button: Color(0xFF8DB9EE),
+    bg: Color(0xFF8DB9EE),
+    bgblue: Color(0xFFDCEBFA),
+    gley: Color(0xFFF0F6FD),
     blue: Color(0xFFEEF6FF),
-    appbar: Color(0xFFFFFFFF),
-    appbarText: Color(0xFF2F5E8C),
-    txt: Color(0xFF8A9BAE),
-    tag: Color(0xFF3F8AD0),
+    appbar: Color(0xFFD4E7FA),
+    appbarText: Color(0xFF34507A),
+    txt: Color(0xFF8295AE),
+    tag: Color(0xFF5B8FCF),
     pink: Color(0xFFF7A1B5),
     bgpink: Color(0x33F7A1B5),
     green: Color(0xFF6CC4A1),
-    pattern: BgPattern.checker,
-    base: Color(0xFFFFFFFF),
-    mark: Color(0xFFE3F2FD),
+    pattern: BgPattern.cloud,
+    // 画像が読み込めなかったときは、この水色のグラデーションになる
+    base: Color(0xFFCFE3F8),
+    base2: Color(0xFFEFF6FD),
+    image: 'assets/images/cloud_bg.jpg',
   ),
-  // 水玉（水色の背景に、大きなむらさきの丸）
-  ColorStyle.dots: _Palette(
-    primary: Color(0xFF8FB4EC),
-    point: Color(0xFF4A7BD8),
-    button: Color(0xFF6E95E0),
-    bg: Color(0xFF6E95E0),
-    bgblue: Color(0xFFDCEBF8),
-    gley: Color(0xFFF0F7FD),
-    blue: Color(0xFFEEF6FF),
-    appbar: Color(0xFFE4F3FB),
-    appbarText: Color(0xFF2D3E6B),
-    txt: Color(0xFF7F8CA8),
-    tag: Color(0xFF4A6FC0),
+  // 雪（水色の背景に、雪の結晶。右下に雪だるま）※画像を使う
+  ColorStyle.snow: _Palette(
+    primary: Color(0xFF8ECFE2),
+    point: Color(0xFF52A8CC),
+    button: Color(0xFF80C4DC),
+    bg: Color(0xFF80C4DC),
+    bgblue: Color(0xFFD9F0F7),
+    gley: Color(0xFFF0F9FC),
+    blue: Color(0xFFEAF6FB),
+    appbar: Color(0xFFCFEDF5),
+    appbarText: Color(0xFF2E566B),
+    txt: Color(0xFF7F99A6),
+    tag: Color(0xFF3F92B8),
     pink: Color(0xFFF7A1B5),
     bgpink: Color(0x33F7A1B5),
     green: Color(0xFF6CC4A1),
-    pattern: BgPattern.dots,
-    base: Color(0xFFDDF0FA),
-    mark: Color(0xFFE8DEF8),
-    mark2: Color(0x99FFFFFF),
+    pattern: BgPattern.snow,
+    // 画像が読み込めなかったときは、この水色のグラデーションになる
+    base: Color(0xFFC6E9F2),
+    base2: Color(0xFFDDEBF7),
+    image: 'assets/images/snow_bg.jpg',
+    // 💡 右下の雪だるまが切れないように、画像の「下」をそろえて表示する
+    imageAlignment: Alignment.bottomCenter,
   ),
-  // ドリーム（むらさき→ピンクのグラデーションに、キラキラ）
-  ColorStyle.dreamy: _Palette(
-    primary: Color(0xFFC9A6F2),
-    point: Color(0xFFB07FE8),
-    button: Color(0xFFC39BF0),
-    bg: Color(0xFFC39BF0),
-    bgblue: Color(0xFFEEDFFC),
-    gley: Color(0xFFFAF4FF),
-    blue: Color(0xFFF6F0FF),
-    appbar: Color(0xFFF3EAFE),
-    appbarText: Color(0xFF5A4580),
-    txt: Color(0xFF9A8AB0),
-    tag: Color(0xFFA070D0),
-    pink: Color(0xFFF59AC4),
-    bgpink: Color(0x33F59AC4),
-    green: Color(0xFF7CC8A8),
-    pattern: BgPattern.dreamy,
-    base: Color(0xFFEFE4FE),
-    base2: Color(0xFFFCE6F2),
-    mark: Color(0xCCFFFFFF),
-    mark2: Color(0x66F59AC4),
-  ),
-  // ゆるかわ（うすいピンクに、ハートと雲）
-  ColorStyle.yurukawa: _Palette(
-    primary: Color(0xFFF2A6CF),
-    point: Color(0xFFE58BC0),
-    button: Color(0xFFEFA0CB),
-    bg: Color(0xFFEFA0CB),
-    bgblue: Color(0xFFF9E3F0),
-    gley: Color(0xFFFFF6FB),
-    blue: Color(0xFFFFF2F8),
-    appbar: Color(0xFFFFF5FA),
-    appbarText: Color(0xFF6A4B6E),
-    txt: Color(0xFFA88FA8),
-    tag: Color(0xFFC26FA3),
-    pink: Color(0xFFF59AC4),
-    bgpink: Color(0x33F59AC4),
-    green: Color(0xFF7CC8A8),
-    pattern: BgPattern.yurukawa,
-    base: Color(0xFFFFF4FA),
-    base2: Color(0xFFF4EEFE),
-    mark: Color(0x55F7A8CB),
-    mark2: Color(0xE6FFFFFF),
-  ),
-  // パステル（ピンク・むらさき・水色を、絵の具でふんわり塗ったような背景）
-  ColorStyle.watercolor: _Palette(
-    primary: Color(0xFFC7A4EC),
-    point: Color(0xFFAE86DF),
-    button: Color(0xFFC09CEB),
-    bg: Color(0xFFC09CEB),
-    bgblue: Color(0xFFEBDDFB),
-    gley: Color(0xFFF9F3FF),
-    blue: Color(0xFFF3EEFF),
-    appbar: Color(0xFFF5ECFC),
-    appbarText: Color(0xFF4E3F6E),
-    txt: Color(0xFF968AAE),
-    tag: Color(0xFF9670C8),
-    pink: Color(0xFFF39AC6),
-    bgpink: Color(0x33F39AC6),
-    green: Color(0xFF7CC8A8),
-    pattern: BgPattern.watercolor,
-    base: Color(0xFFF1DDF5),
-    base2: Color(0xFFDCD6F7),
-    mark: Color(0xCCE6A8E2), // ピンク
-    mark2: Color(0xCCB9BDF0), // 青むらさき
+  // タイル（水彩で塗った、水色のタイル）※画像を使う
+  ColorStyle.tile: _Palette(
+    primary: Color(0xFF86CBE6),
+    point: Color(0xFF3FA0CF),
+    button: Color(0xFF74BEDF),
+    bg: Color(0xFF74BEDF),
+    bgblue: Color(0xFFD6EEF8),
+    gley: Color(0xFFF0F9FC),
+    blue: Color(0xFFEAF6FB),
+    appbar: Color(0xFFD3EEF8),
+    appbarText: Color(0xFF285A75),
+    txt: Color(0xFF7B98A8),
+    tag: Color(0xFF358DBA),
+    pink: Color(0xFFF7A1B5),
+    bgpink: Color(0x33F7A1B5),
+    green: Color(0xFF6CC4A1),
+    pattern: BgPattern.tile,
+    // 画像が読み込めなかったときは、この水色のグラデーションになる
+    base: Color(0xFFC9EAF5),
+    base2: Color(0xFFE6F5FB),
+    image: 'assets/images/tile_bg.jpg',
   ),
 };
+
+// 着せ替えの背景（画像の着せ替えなら画像、それ以外はコードで描いたもよう）
+Widget _patternLayer(_Palette p, {double scale = 1.0}) {
+  final painter = CustomPaint(painter: _PatternPainter(p, scale: scale));
+  final image = p.image;
+  if (image == null) return painter;
+  return Image.asset(
+    image,
+    fit: BoxFit.cover,
+    alignment: p.imageAlignment,
+    // 💡 見本の丸などの小さい表示では、小さく読み込んでメモリを節約する
+    cacheWidth: scale < 1 ? 200 : null,
+    errorBuilder: (_, __, ___) => painter,
+  );
+}
 
 // ----------------------------------------------------------------------------
 // 今の色を覚えておく係
 // ----------------------------------------------------------------------------
 class ColorStyleController extends ValueNotifier<ColorStyle> {
-  ColorStyleController._() : super(ColorStyle.mint); // 最初は水色
+  ColorStyleController._() : super(ColorStyle.cloud); // 最初は雲
   static final ColorStyleController instance = ColorStyleController._();
 
   String? _uid;
@@ -333,15 +212,15 @@ class ColorStyleController extends ValueNotifier<ColorStyle> {
       final snap = await _ref(uid).get().timeout(const Duration(seconds: 10));
       if (_uid != uid) return false;
       final saved = snap.data()?['colorStyle'];
-      // 💡 何も選んでいない人（または、なくなったダークを選んでいた人）は水色
+      // 💡 何も選んでいない人・削除した着せ替えを選んでいた人は「雲」になる
       value = ColorStyle.values.firstWhere(
         (s) => s.name == saved,
-        orElse: () => ColorStyle.mint,
+        orElse: () => ColorStyle.cloud,
       );
       return saved == null;
     } catch (e) {
       // 💡 読み込めなかったときは、色選びは出さない（毎回出てしまうのを防ぐ）
-      debugPrint('色の設定の読み込みエラー（水色を使います）: $e');
+      debugPrint('色の設定の読み込みエラー（雲を使います）: $e');
       return false;
     }
   }
@@ -361,7 +240,7 @@ class ColorStyleController extends ValueNotifier<ColorStyle> {
   /// ログアウトしたら最初の色に戻す
   void reset() {
     _uid = null;
-    value = ColorStyle.mint;
+    value = ColorStyle.cloud;
   }
 }
 
@@ -408,13 +287,13 @@ class AppColors {
 }
 
 // ----------------------------------------------------------------------------
-// 着せ替え（10種類）を選ぶシートを開く
+// 着せ替えを選ぶシートを開く
 // ----------------------------------------------------------------------------
 Future<void> showColorStyleSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.white,
-    isScrollControlled: true, // 10種類あるので、高さを中身に合わせる
+    isScrollControlled: true, // 高さを中身に合わせる
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
@@ -430,7 +309,7 @@ Future<void> showFirstColorStyleSheet(BuildContext context) {
     backgroundColor: Colors.white,
     isDismissible: false, // 外をタップしても閉じない
     enableDrag: false, // 下にスワイプしても閉じない
-    isScrollControlled: true, // 10種類あるので、高さを中身に合わせる
+    isScrollControlled: true, // 高さを中身に合わせる
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
@@ -509,18 +388,11 @@ class _ColorStyleSheet extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                isFirst ? '好きな色やもようを選んでね（あとからマイページの🎨で変えられます）' : '好きな色を選んでね',
+                isFirst ? '好きな背景を選んでね（あとからマイページの🎨で変えられます）' : '好きな背景を選んでね',
                 style: TextStyle(fontSize: 12, color: Colors.grey[600]),
               ),
               const SizedBox(height: 16),
-              _sectionTitle('カラー'),
-              _styleWrap(
-                current,
-                ColorStyle.values.where((s) => !s.hasPattern),
-              ),
-              const SizedBox(height: 20),
-              _sectionTitle('もよう'),
-              _styleWrap(current, ColorStyle.values.where((s) => s.hasPattern)),
+              _styleWrap(current, ColorStyle.values),
               // 💡 最初の色選びのときだけ「これにする」ボタンを出す
               if (isFirst) ...[
                 const SizedBox(height: 24),
@@ -537,7 +409,7 @@ class _ColorStyleSheet extends StatelessWidget {
                       ),
                     ),
                     onPressed: () {
-                      // 💡 何もタップしなかった人も、今の色（水色）を保存する
+                      // 💡 何もタップしなかった人も、今の背景を保存する
                       ColorStyleController.instance.select(current);
                       Navigator.of(context).pop();
                     },
@@ -552,24 +424,6 @@ class _ColorStyleSheet extends StatelessWidget {
                 ),
               ],
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // 「カラー」「もよう」の小さい見出し
-  Widget _sectionTitle(String text) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(left: 4, bottom: 10),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-            color: Colors.grey[700],
           ),
         ),
       ),
@@ -638,8 +492,7 @@ class _StyleSample extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (style.hasPattern)
-              CustomPaint(painter: _PatternPainter(palette, scale: 0.35)),
+            if (style.hasPattern) _patternLayer(palette, scale: 0.35),
             if (selected)
               Center(
                 child: Icon(
@@ -680,9 +533,7 @@ class AppBarPattern extends StatelessWidget {
     // 💡 ClipRect：上のバーの外に、もようがはみ出さないようにする
     return SizedBox.expand(
       child: ClipRect(
-        child: RepaintBoundary(
-          child: CustomPaint(painter: _PatternPainter(palette)),
-        ),
+        child: RepaintBoundary(child: _patternLayer(palette)),
       ),
     );
   }
@@ -727,14 +578,14 @@ class PatternBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        RepaintBoundary(child: CustomPaint(painter: _PatternPainter(palette))),
+        RepaintBoundary(child: _patternLayer(palette)),
         child,
       ],
     );
   }
 }
 
-/// もようを描く係（画像を使わず、コードで描くのでアプリが重くならない）
+/// 背景を描く係（雲の画像が読み込めなかったときの、空の色）
 class _PatternPainter extends CustomPainter {
   _PatternPainter(this.p, {this.scale = 1.0});
 
@@ -760,176 +611,8 @@ class _PatternPainter extends CustomPainter {
     }
     canvas.drawRect(rect, basePaint);
 
-    switch (p.pattern) {
-      case BgPattern.none:
-        break;
-      case BgPattern.checker:
-        _drawChecker(canvas, size);
-      case BgPattern.dots:
-        _drawDots(canvas, size);
-      case BgPattern.dreamy:
-        _drawDreamy(canvas, size);
-      case BgPattern.yurukawa:
-        _drawYurukawa(canvas, size);
-      case BgPattern.watercolor:
-        _drawWatercolor(canvas, size);
-    }
-  }
-
-  // チェック：同じ大きさの四角を、1つおきに塗る
-  void _drawChecker(Canvas canvas, Size size) {
-    final cell = 44.0 * scale;
-    final paint = Paint()..color = p.mark;
-    final cols = (size.width / cell).ceil();
-    final rows = (size.height / cell).ceil();
-    for (var r = 0; r < rows; r++) {
-      for (var c = 0; c < cols; c++) {
-        if ((r + c).isEven) continue;
-        canvas.drawRect(Rect.fromLTWH(c * cell, r * cell, cell, cell), paint);
-      }
-    }
-  }
-
-  // 水玉：右上と左下に大きな丸、そのほかに小さな丸
-  void _drawDots(Canvas canvas, Size size) {
-    final big = Paint()..color = p.mark;
-    final w = size.width;
-    final h = size.height;
-    canvas.drawCircle(Offset(w * 0.95, h * 0.04), w * 0.42, big);
-    canvas.drawCircle(Offset(w * 0.02, h * 0.98), w * 0.32, big);
-
-    final small = Paint()..color = p.mark2;
-    final step = 70.0 * scale;
-    final radius = 7.0 * scale;
-    var row = 0;
-    for (var y = step / 2; y < h; y += step, row++) {
-      final shift = row.isEven ? 0.0 : step / 2; // 1段ごとにずらす
-      for (var x = step / 2 + shift; x < w; x += step) {
-        canvas.drawCircle(Offset(x, y), radius, small);
-      }
-    }
-  }
-
-  // ドリーム：キラキラ（4つの角の星）と、小さなハート
-  void _drawDreamy(Canvas canvas, Size size) {
-    final rand = math.Random(7); // 毎回同じ場所に描くため、数を固定
-    final star = Paint()..color = p.mark;
-    final heart = Paint()..color = p.mark2;
-    final count = (size.width * size.height / (9000 * scale * scale))
-        .clamp(4, 120)
-        .toInt();
-    for (var i = 0; i < count; i++) {
-      final o = Offset(
-        rand.nextDouble() * size.width,
-        rand.nextDouble() * size.height,
-      );
-      if (i % 4 == 0) {
-        _drawHeart(canvas, o, (8 + rand.nextDouble() * 6) * scale, heart);
-      } else {
-        _drawSparkle(canvas, o, (3 + rand.nextDouble() * 6) * scale, star);
-      }
-    }
-  }
-
-  // ゆるかわ：下にふわふわの雲、全体に小さなハート
-  void _drawYurukawa(Canvas canvas, Size size) {
-    final cloud = Paint()..color = p.mark2;
-    final w = size.width;
-    final h = size.height;
-    final r = w * 0.16;
-    for (var i = 0; i < 6; i++) {
-      final x = w * (i / 5);
-      final y = h - r * (i.isEven ? 0.55 : 0.85);
-      canvas.drawCircle(Offset(x, y), r, cloud);
-    }
-    canvas.drawRect(Rect.fromLTWH(0, h - r * 0.6, w, r * 0.6), cloud);
-
-    final rand = math.Random(3);
-    final heart = Paint()..color = p.mark;
-    final count = (w * h / (12000 * scale * scale)).clamp(3, 90).toInt();
-    for (var i = 0; i < count; i++) {
-      final o = Offset(rand.nextDouble() * w, rand.nextDouble() * h * 0.85);
-      _drawHeart(canvas, o, (7 + rand.nextDouble() * 7) * scale, heart);
-    }
-  }
-
-  // パステル：ぼかした大きな丸と、筆で塗ったような帯を重ねる
-  void _drawWatercolor(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final rand = math.Random(11);
-    final colors = [p.mark, p.mark2, const Color(0x99FFFFFF)];
-
-    // ① ぼかした大きな丸（色のかたまり）
-    for (var i = 0; i < 9; i++) {
-      final r = w * (0.25 + rand.nextDouble() * 0.2);
-      final paint = Paint()
-        ..color = colors[i % colors.length]
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.45);
-      canvas.drawCircle(
-        Offset(rand.nextDouble() * w, rand.nextDouble() * h),
-        r,
-        paint,
-      );
-    }
-
-    // ② 筆で塗ったような、ななめの帯
-    final strokes = (w * h / (16000 * scale * scale)).clamp(6, 40).toInt();
-    for (var i = 0; i < strokes; i++) {
-      final len = w * (0.35 + rand.nextDouble() * 0.4);
-      final thick = w * (0.08 + rand.nextDouble() * 0.1);
-      final paint = Paint()
-        ..color = colors[rand.nextInt(colors.length)].withValues(alpha: 0.45)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, thick * 0.35);
-      canvas.save();
-      canvas.translate(rand.nextDouble() * w, rand.nextDouble() * h);
-      canvas.rotate(-0.5 + rand.nextDouble() * 0.5); // 少しだけななめに
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset.zero, width: len, height: thick),
-          Radius.circular(thick / 2),
-        ),
-        paint,
-      );
-      canvas.restore();
-    }
-  }
-
-  // ハートの形
-  void _drawHeart(Canvas canvas, Offset c, double s, Paint paint) {
-    final path = Path()
-      ..moveTo(c.dx, c.dy + s * 0.9)
-      ..cubicTo(
-        c.dx - s * 1.4,
-        c.dy,
-        c.dx - s * 0.7,
-        c.dy - s * 1.0,
-        c.dx,
-        c.dy - s * 0.35,
-      )
-      ..cubicTo(
-        c.dx + s * 0.7,
-        c.dy - s * 1.0,
-        c.dx + s * 1.4,
-        c.dy,
-        c.dx,
-        c.dy + s * 0.9,
-      )
-      ..close();
-    canvas.drawPath(path, paint);
-  }
-
-  // キラキラ（4つの角の星）
-  void _drawSparkle(Canvas canvas, Offset c, double s, Paint paint) {
-    final k = s * 0.25;
-    final path = Path()
-      ..moveTo(c.dx, c.dy - s)
-      ..quadraticBezierTo(c.dx + k, c.dy - k, c.dx + s, c.dy)
-      ..quadraticBezierTo(c.dx + k, c.dy + k, c.dx, c.dy + s)
-      ..quadraticBezierTo(c.dx - k, c.dy + k, c.dx - s, c.dy)
-      ..quadraticBezierTo(c.dx - k, c.dy - k, c.dx, c.dy - s)
-      ..close();
-    canvas.drawPath(path, paint);
+    // 💡 雲・雪・タイルは画像を使う。ここが使われるのは、画像が読み込めなかったときだけ
+    //    （空の色のグラデーションだけを描く）
   }
 
   @override

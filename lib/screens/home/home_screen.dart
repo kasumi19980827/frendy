@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -12,15 +13,14 @@ import 'package:matching_app/constants/app_colors.dart';
 const Duration _kNetworkTimeout = Duration(seconds: 15);
 const String _kFunctionsRegion = 'asia-northeast1';
 
-// 限定バッジの条件（index.ts の BADGE_RULES と必ずそろえること）
-const int _kSilverBadgePeers = 5;
-const int _kGoldBadgePeers = 10;
-const Color _kSilverColor = Color(0xFF9E9E9E);
-const Color _kGoldColor = Color(0xFFFFB300);
-
 // 友達招待の条件（index.ts の INVITE_REDEEM_WINDOW_DAYS・INVITER_REWARD_LIMIT とそろえる）
 const int _kInviteRedeemWindowDays = 7;
 const int _kInviterRewardLimit = 3;
+
+// 💡 ポイントのルール（index.ts の TALK_POINTS・DAILY_LOGIN_POINTS とそろえる）
+const int _kTalkPoints = 5; // 初めてトークした相手1人につき
+const int _kLoginPoints = 3; // 1日1回のログイン（連続ログイン）につき
+const int _kSeasonalThemePoints = 50; // 期間限定の着せ替えに必要なポイント
 
 // 無料体験中のプラン（'light' または 'premium'。無料体験中でなければ null）
 String? _trialPlan(Map<String, dynamic> data) {
@@ -148,9 +148,12 @@ class _HomeScreenState extends State<HomeScreen> {
           centerTitle: true,
           elevation: 0,
         ),
-        body: SingleChildScrollView(
+        body: Stack(
+          children: [
+        SingleChildScrollView(
           controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(16, 3, 16, 0),
+          // 💡 下はハリネズミと重ならないように、少し余白をあける
+          padding: const EdgeInsets.fromLTRB(16, 3, 16, 96),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -207,13 +210,42 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildInviteBanner(),
               const SizedBox(height: 12),
               _buildStoreReviewBanner(),
-              const SizedBox(height: 12),
-              _buildBadgeBanner(),
               const SizedBox(height: 10),
             ],
           ),
         ),
+
+            // --- 右下のハリネズミ（タップでポイントの説明）---
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: _myStream,
+                builder: (context, snapshot) {
+                  final raw = snapshot.data?.data()?['points'];
+                  final int points = raw is num ? raw.toInt() : 0;
+                  return _HedgehogButton(
+                    points: points,
+                    onTap: () => _showPointsSheet(points),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  // ==========================================================================
+  // ポイントの説明（ハリネズミをタップしたとき）
+  // ==========================================================================
+  void _showPointsSheet(int points) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _PointsSheet(points: points),
     );
   }
 
@@ -309,6 +341,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNoticeCard(String date, String title, String body) {
     return Card(
       elevation: 0,
+      // 💡 背景は白（もようの背景でも読みやすいように）
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
       margin: const EdgeInsets.only(bottom: 8),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
@@ -819,119 +854,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _toast('レビュー画面を開けませんでした。もう一度お試しください。', isError: true);
     }
   }
-
-  // ==========================================================================
-  // 限定バッジ（メッセージを送った人数でもらえる）
-  // ==========================================================================
-  Widget _buildBadgeBanner() {
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _myStream,
-      builder: (context, snapshot) {
-        final data = snapshot.data?.data() ?? const <String, dynamic>{};
-        final rawCount = data['messagedPeersCount'];
-        final int count = rawCount is num ? rawCount.toInt() : 0;
-        final String badge = data['badge'] is String
-            ? data['badge'] as String
-            : '';
-
-        final String subText;
-        if (badge == 'gold' || count >= _kGoldBadgePeers) {
-          subText = '金バッジ獲得済み！たくさんの友達とつながってくれてありがとう🎉';
-        } else if (badge == 'silver' || count >= _kSilverBadgePeers) {
-          subText = '銀バッジ獲得済み！あと${_kGoldBadgePeers - count}人で金バッジ';
-        } else {
-          subText = 'あと${_kSilverBadgePeers - count}人で銀バッジ（今 $count人）';
-        }
-
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              // 💡 もようの背景が透けないように、白の上に色を重ねる
-              colors: [
-                Color.alphaBlend(
-                  _kGoldColor.withValues(alpha: 0.15),
-                  Colors.white,
-                ),
-                Color.alphaBlend(
-                  _kSilverColor.withValues(alpha: 0.08),
-                  Colors.white,
-                ),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(
-              color: _kGoldColor.withValues(alpha: 0.35),
-              width: 1.5,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.military_tech_rounded,
-                color: badge == 'silver' ? _kSilverColor : _kGoldColor,
-                size: 40,
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '5人にメッセージを送ると限定バッジプレゼント！',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subText,
-                      style: const TextStyle(
-                        color: Colors.black54,
-                        fontSize: 12,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: () => _showBadgeDetails(count, badge),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _kGoldColor,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                ),
-                child: const Text(
-                  '詳細',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showBadgeDetails(int count, String badge) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (sheetContext) => _BadgeSheet(count: count, badge: badge),
-    );
-  }
 }
 
 // ----------------------------------------------------------------------------
@@ -1361,61 +1283,204 @@ class _RedeemSectionState extends State<_RedeemSection> {
 }
 
 // ----------------------------------------------------------------------------
-// 限定バッジの詳細シート
+// 右下で動くハリネズミ（ふわふわ上下に揺れる。タップでポイントの説明）
 // ----------------------------------------------------------------------------
-class _BadgeSheet extends StatelessWidget {
-  const _BadgeSheet({required this.count, required this.badge});
+class _HedgehogButton extends StatefulWidget {
+  const _HedgehogButton({required this.points, required this.onTap});
 
-  final int count;
-  final String badge;
+  final int points;
+  final VoidCallback onTap;
 
-  Widget _badgeRow({
-    required Color color,
-    required String name,
-    required int peers,
-    required bool earned,
-  }) {
-    final int remaining = (peers - count).clamp(0, peers);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: color.withValues(alpha: earned ? 0.8 : 0.3),
-          width: 1.5,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.military_tech_rounded, color: color, size: 40),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  State<_HedgehogButton> createState() => _HedgehogButtonState();
+}
+
+class _HedgehogButtonState extends State<_HedgehogButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'ポイントを見る',
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            final double t = _controller.value * 2 * math.pi;
+            // ぴょこぴょこ跳ねる＋少し左右に傾く
+            final double hop = -(math.sin(t).abs()) * 6;
+            final double tilt = math.sin(t) * 0.06;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  name,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
+                // ポイントの吹き出し
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x225B8FCF),
+                        blurRadius: 8,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.stars_rounded, size: 14, color: AppColors.point),
+                      const SizedBox(width: 3),
+                      Text(
+                        '${widget.points}pt',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.point,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  '$peers人にメッセージを送るともらえます',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                Transform.translate(
+                  offset: Offset(0, hop),
+                  child: Transform.rotate(angle: tilt, child: child),
                 ),
               ],
+            );
+          },
+          child: const SizedBox(
+            width: 72,
+            height: 60,
+            child: CustomPaint(painter: _HedgehogPainter()),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ハリネズミの絵（左向き）
+class _HedgehogPainter extends CustomPainter {
+  const _HedgehogPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    Offset p(double x, double y) => Offset(x * w, y * h);
+    void oval(double cx, double cy, double rx, double ry, Color color) {
+      canvas.drawOval(
+        Rect.fromCenter(center: p(cx, cy), width: rx * 2 * w, height: ry * 2 * h),
+        Paint()..color = color,
+      );
+    }
+
+    const double cx = 0.56, cy = 0.6, rx = 0.38, ry = 0.32;
+
+    // 足
+    oval(0.36, 0.91, 0.07, 0.045, const Color(0xFFC9A078));
+    oval(0.70, 0.91, 0.07, 0.045, const Color(0xFFC9A078));
+
+    // トゲ（背中のギザギザ）
+    final path = Path();
+    const int n = 10;
+    const double a0 = -math.pi * 0.97, a1 = math.pi * 0.18;
+    for (var i = 0; i <= n * 2; i++) {
+      final double a = a0 + (a1 - a0) * i / (n * 2);
+      final double r = i.isOdd ? 1.22 : 1.0;
+      final Offset pt = p(cx + rx * r * math.cos(a), cy + ry * r * math.sin(a));
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    final Offset b1 = p(cx + rx * 0.2, cy + ry * 0.95);
+    final Offset b2 = p(cx - rx * 0.9, cy + ry * 0.5);
+    path
+      ..lineTo(b1.dx, b1.dy)
+      ..lineTo(b2.dx, b2.dy)
+      ..close();
+    canvas.drawPath(path, Paint()..color = const Color(0xFF8B6A4E));
+
+    // 体
+    oval(cx + 0.02, cy + 0.02, rx * 0.86, ry * 0.82, const Color(0xFFA37D5C));
+
+    // 顔・鼻先
+    const Color face = Color(0xFFF6E3C8);
+    oval(0.33, 0.67, 0.22, 0.21, face);
+    oval(0.15, 0.71, 0.12, 0.09, face);
+    // 鼻
+    oval(0.045, 0.70, 0.04, 0.04, const Color(0xFF463228));
+    // 目（白い光つき）
+    oval(0.27, 0.61, 0.035, 0.04, const Color(0xFF322823));
+    oval(0.26, 0.595, 0.012, 0.012, Colors.white);
+    // ほっぺ
+    oval(0.31, 0.75, 0.05, 0.035, const Color(0xFFFFAAAA));
+    // 耳
+    oval(0.43, 0.46, 0.055, 0.055, face);
+    oval(0.43, 0.465, 0.03, 0.03, const Color(0xFFFFBEBE));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ----------------------------------------------------------------------------
+// ポイントの説明シート
+// ----------------------------------------------------------------------------
+class _PointsSheet extends StatelessWidget {
+  const _PointsSheet({required this.points});
+
+  final int points;
+
+  Widget _ruleRow(IconData icon, String title, String value) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.point.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: AppColors.point, size: 26),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Colors.black87,
+              ),
             ),
           ),
           Text(
-            earned ? '獲得済み' : 'あと$remaining人',
+            value,
             style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: earned ? color : Colors.black45,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+              color: AppColors.point,
             ),
           ),
         ],
@@ -1425,19 +1490,17 @@ class _BadgeSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasGold = badge == 'gold' || count >= _kGoldBadgePeers;
-    final bool hasSilver =
-        hasGold || badge == 'silver' || count >= _kSilverBadgePeers;
-    final double progress = (count / _kGoldBadgePeers).clamp(0.0, 1.0);
+    final int remaining = (_kSeasonalThemePoints - points).clamp(
+      0,
+      _kSeasonalThemePoints,
+    );
+    final double progress = (points / _kSeasonalThemePoints).clamp(0.0, 1.0);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(30),
-          topRight: Radius.circular(30),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1445,35 +1508,55 @@ class _BadgeSheet extends StatelessWidget {
           Container(
             width: 40,
             height: 4,
-            margin: const EdgeInsets.only(bottom: 20),
+            margin: const EdgeInsets.only(bottom: 16),
             decoration: BoxDecoration(
               color: Colors.grey[300],
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          const Icon(Icons.emoji_events_rounded, color: _kGoldColor, size: 48),
-          const SizedBox(height: 12),
-          const Text(
-            '限定バッジプレゼント',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
+          const SizedBox(
+            width: 96,
+            height: 80,
+            child: CustomPaint(painter: _HedgehogPainter()),
           ),
           const SizedBox(height: 8),
           const Text(
-            'メッセージを送った相手の人数に応じて、限定バッジがもらえます。',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.5),
+            'いまのポイント',
+            style: TextStyle(fontSize: 13, color: Colors.black54),
           ),
-          const SizedBox(height: 20),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '$points',
+                style: TextStyle(
+                  fontSize: 40,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.point,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'pt',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.point,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
 
-          // 進み具合
+          // 期間限定の着せ替えまでの進み具合
           Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              'メッセージを送った人数：$count人',
+              remaining == 0
+                  ? '🎉 期間限定の着せ替えと交換できます！'
+                  : '期間限定の着せ替えまで あと${remaining}pt',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
             ),
           ),
@@ -1484,39 +1567,46 @@ class _BadgeSheet extends StatelessWidget {
               value: progress,
               minHeight: 10,
               backgroundColor: Colors.grey[200],
-              color: hasSilver ? _kGoldColor : _kSilverColor,
+              color: AppColors.point,
             ),
           ),
           const SizedBox(height: 20),
 
-          _badgeRow(
-            color: _kSilverColor,
-            name: '銀バッジ',
-            peers: _kSilverBadgePeers,
-            earned: hasSilver,
-          ),
-          _badgeRow(
-            color: _kGoldColor,
-            name: '金バッジ',
-            peers: _kGoldBadgePeers,
-            earned: hasGold,
-          ),
-
-          const SizedBox(height: 4),
-          Text(
-            '※ 同じ相手に何通送っても、1人として数えます。\n'
-            '※ メッセージの送信には年齢確認が必要です。\n'
-            '※ 数え始めは、この機能の開始後に送ったメッセージからです。',
-            style: TextStyle(
-              fontSize: 11,
-              color: Colors.grey[600],
-              height: 1.6,
+          // ポイントのため方
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'ポイントのため方',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 10),
+          _ruleRow(
+            Icons.chat_bubble_outline_rounded,
+            '新しい人とトークする（1人につき）',
+            '+${_kTalkPoints}pt',
+          ),
+          _ruleRow(
+            Icons.local_fire_department_rounded,
+            '毎日ログインする（1日1回）',
+            '+${_kLoginPoints}pt',
+          ),
+          const SizedBox(height: 6),
+          _ruleRow(
+            Icons.palette_outlined,
+            '期間限定の着せ替えと交換',
+            '${_kSeasonalThemePoints}pt',
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '※ 同じ相手と何回トークしても、もらえるのは1回（1人）分です。\n'
+            '※ ログインのポイントは、1日1回までです。',
+            style: TextStyle(fontSize: 11, color: Colors.grey[600], height: 1.6),
+          ),
+          const SizedBox(height: 20),
           SizedBox(
             width: double.infinity,
-            height: 54,
+            height: 52,
             child: ElevatedButton(
               onPressed: () => Navigator.pop(context),
               style: ElevatedButton.styleFrom(

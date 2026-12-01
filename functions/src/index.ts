@@ -227,6 +227,10 @@ const BADGE_RULES: { badge: "silver" | "gold"; peers: number }[] = [
 ];
 const BADGE_RANK: Record<string, number> = { silver: 1, gold: 2 };
 
+// 💡 ポイント：新しい人に初めてメッセージを送ったら、1人につき +5pt
+//    （バッジの人数と同じ「印」を使うので、同じ相手で二重にもらえない）
+const TALK_POINTS = 5;
+
 function badgeFor(count: number): "silver" | "gold" | null {
   for (const rule of BADGE_RULES) if (count >= rule.peers) return rule.badge;
   return null;
@@ -252,7 +256,7 @@ const NG_SOFT = [
   "恋愛", "恋人", "彼氏", "彼女", "付き合", "デート", "交際", "結婚", "割り切り", "ホテル",
 ];
 const PROFILE_TEXT_FIELDS = [
-  "name", "hobby", "recentInterest", "idealFriend", "holidayActivity",
+  "name", "bio", "hobby", "recentInterest", "idealFriend", "holidayActivity",
   "ngThings", "school", "work", "location",
 ];
 
@@ -479,7 +483,10 @@ export const onMessageCreated = onDocumentCreated(
       if (!marker.exists && sender.exists) {
         const prev = sender.get("messagedPeersCount");
         const count = (typeof prev === "number" ? prev : 0) + 1;
-        const userUpdate: Record<string, unknown> = { messagedPeersCount: count };
+        const userUpdate: Record<string, unknown> = {
+          messagedPeersCount: count,
+          points: FieldValue.increment(TALK_POINTS), // 新しい人とトーク：+5pt
+        };
 
         const newBadge = badgeFor(count);
         const currentBadge = sender.get("badge");
@@ -1568,3 +1575,59 @@ export const expireTrials = onSchedule(
     }
   },
 );
+
+// ============================================================================
+// 連続ログイン日数とポイント
+// ============================================================================
+// 💡 ポイントのルール（アプリの home_screen.dart・mypage_screen.dart とそろえる）
+//    ・毎日ログインすると +3pt（同じ日に何回開いても1回分）
+//    ・新しい人とトークすると、1人につき +5pt（TALK_POINTS・onMessageCreated で足す）
+//    ・50pt で季節限定の着せ替えと交換（交換の仕組みは、これから作る）
+const DAILY_LOGIN_POINTS = 3;
+
+// 日本時間の「YYYY-MM-DD」を作る（offsetDays で前の日なども作れる）
+function jstDateString(offsetDays = 0): string {
+  const jst = new Date(Date.now() + 9 * 60 * 60 * 1000 + offsetDays * 86400000);
+  return jst.toISOString().slice(0, 10);
+}
+
+// 💡 アプリを開いたときに1日1回呼ぶ。同じ日に何回呼んでも1回分しか数えない。
+//    前の日にもログインしていれば「連続日数 +1」、1日でも空いたら 1 に戻す
+export const recordDailyLogin = onCall(OPTS, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "ログインが必要です");
+
+  const ref = db.collection("users").doc(uid);
+  const today = jstDateString(0);
+  const yesterday = jstDateString(-1);
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "プロフィールがありません");
+    }
+    const d = snap.data() ?? {};
+    const last = typeof d.lastLoginDate === "string" ? d.lastLoginDate : null;
+    const streakNow = typeof d.loginStreak === "number" ? d.loginStreak : 0;
+    const pointsNow = typeof d.points === "number" ? d.points : 0;
+
+    // 今日はもう数えた
+    if (last === today) {
+      return { streak: streakNow, points: pointsNow, added: 0 };
+    }
+
+    const streak = last === yesterday ? streakNow + 1 : 1;
+    const best = Math.max(
+      typeof d.bestLoginStreak === "number" ? d.bestLoginStreak : 0,
+      streak,
+    );
+
+    tx.update(ref, {
+      lastLoginDate: today,
+      loginStreak: streak,
+      bestLoginStreak: best,
+      points: FieldValue.increment(DAILY_LOGIN_POINTS),
+    });
+    return { streak, points: pointsNow + DAILY_LOGIN_POINTS, added: DAILY_LOGIN_POINTS };
+  });
+});

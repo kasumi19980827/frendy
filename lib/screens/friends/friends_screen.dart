@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -6,9 +7,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/screens/profile/profile_detail_screen.dart';
 import 'package:matching_app/screens/subscription/subscription_screen.dart';
+import 'package:matching_app/screens/talk/talk_screen.dart';
 
 // ============================================================================
 // データモデル（旧: users/{uid} 内の配列 → 新: サブコレクション）
@@ -32,6 +35,19 @@ const int _kWhereInLimit = 30; // Firestore whereIn の上限
 const int _kBadgeLimit = 100; // バッジは「99+」表示で十分なので上限を設ける
 const int _kProfileCacheMax = 500; // メモリ肥大化防止
 const String _kFunctionsRegion = 'asia-northeast1';
+
+// 見た目の色（トーク一覧と同じ）
+const Color _kNavy = Color(0xFF34507A); // 名前・見出し
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 💡 広告ユニットID
+//    ⚠️【リリース前に必ず差し替え】今は Google が用意している「テスト用」のID。
+//    AdMob で作った本番の広告ユニットID（ca-app-pub-xxxx/yyyy）に変える
+const String _kFriendsBannerIdIOS = 'ca-app-pub-3940256099942544/2934735716';
+const String _kFriendsBannerIdAndroid = 'ca-app-pub-3940256099942544/6300978111';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 
@@ -69,12 +85,14 @@ class _UserSummary {
     required this.name,
     required this.imageUrl,
     required this.gender,
+    this.tags = const [],
   });
 
   final String id;
   final String name;
   final String imageUrl;
   final String? gender;
+  final List<String> tags; // 好きなことのタグ（「カフェ好き」のように表示する）
 
   factory _UserSummary.fromMap(String id, Map<String, dynamic> d) {
     String url = '';
@@ -94,6 +112,9 @@ class _UserSummary {
       name: rawName is String && rawName.trim().isNotEmpty ? rawName : 'ユーザー',
       imageUrl: url,
       gender: d['gender'] is String ? d['gender'] as String : null,
+      tags: d['tags'] is List
+          ? (d['tags'] as List).whereType<String>().take(2).toList()
+          : const [],
     );
   }
 }
@@ -162,7 +183,11 @@ enum _Menu {
 }
 
 class FriendsScreen extends StatefulWidget {
-  const FriendsScreen({super.key});
+  const FriendsScreen({super.key, this.initialTab});
+
+  // 💡 最初に開くタブ（'likes' / 'likedBy' / 'footprints' など）。
+  //    マイページから開いたときに使う。指定しなければ「友達一覧」
+  final String? initialTab;
 
   @override
   State<FriendsScreen> createState() => _FriendsScreenState();
@@ -192,6 +217,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
   void initState() {
     super.initState();
     _myId = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _selected = _Menu.values.firstWhere(
+      (m) => m.name == widget.initialTab,
+      orElse: () => _Menu.friends,
+    );
     if (_myId.isNotEmpty) {
       final query = _db
           .collection('friend_requests')
@@ -230,128 +259,202 @@ class _FriendsScreenState extends State<FriendsScreen> {
     return PatternBackground(
       child: Scaffold(
         backgroundColor: AppColors.scaffoldBg,
-        appBar: AppBar(
-          backgroundColor: AppColors.appbarBg,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          title: Text(
-            _selected.label,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // --- いちばん上：大きな「友達」の見出し ---
+              //    （マイページから開いたときは、左に戻るボタンを出す）
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  Navigator.canPop(context) ? 8 : 24,
+                  14,
+                  24,
+                  8,
+                ),
+                child: Row(
+                  children: [
+                    if (Navigator.canPop(context))
+                      IconButton(
+                        tooltip: '戻る',
+                        icon: const Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          color: _kNavy,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    const Text(
+                      '友達',
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w900,
+                        color: _kNavy,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // --- タブ（横にスクロールできる）---
+              _buildTabs(),
+              // --- 一覧（白くて大きな角丸の板の上に並べる）---
+              Expanded(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.95),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(26),
+                    ),
+                    boxShadow: _kSoftShadow,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: _buildContent(),
+                ),
+              ),
+              // --- 画面下の広告 ---
+              const _BottomBannerAd(),
+            ],
           ),
-          centerTitle: true,
-          elevation: 0,
-        ),
-        body: Row(
-          children: [
-            Container(
-              width: 85,
-              decoration: BoxDecoration(
-                // 💡 もようのときは透明にして、メニューの後ろにももようを見せる
-                color: AppColors.hasPattern
-                    ? Colors.transparent
-                    : Colors.grey[50],
-                // 💡 パステルのときは、メニューの右側の線を消す
-                border:
-                    ColorStyleController.instance.value == ColorStyle.watercolor
-                    ? null
-                    : Border(right: BorderSide(color: Colors.grey[200]!)),
-              ),
-              child: Column(
-                children: [
-                  _buildMenuItem(_Menu.friends),
-                  _buildRequestMenuItem(),
-                  _buildMenuItem(_Menu.likes),
-                  _buildMenuItem(_Menu.likedBy),
-                  _buildMenuItem(_Menu.footprints),
-                ],
-              ),
-            ),
-            Expanded(child: _buildContent()),
-          ],
         ),
       ),
     );
   }
 
-  // --- サイドメニュー ---
-  Widget _buildMenuItem(_Menu menu, {int badge = 0}) {
-    final bool isSelected = _selected == menu;
-    return InkWell(
-      onTap: () => setState(() => _selected = menu),
-      child: Stack(
+  // --- 上のタブ（2段にして、全部が画面に入るようにする）---
+  //    1段目：友達一覧・友達申請・いいねした
+  //    2段目：いいねされた・足跡（文字の長さに合わせた幅）
+  Widget _buildTabs() {
+    Widget cell(Widget child) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: child,
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 4),
-            // 💡 選んでいる項目は白くする（もようのときは少し透ける白）
-            color: isSelected
-                ? (AppColors.hasPattern
-                      ? Colors.white.withValues(alpha: 0.75)
-                      : Colors.white)
-                : Colors.transparent,
-            child: Column(
-              children: [
-                Icon(
-                  menu.icon,
-                  color: isSelected ? AppColors.point : AppColors.txt,
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  menu.label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: isSelected
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                    color: isSelected ? AppColors.point : AppColors.txt,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (badge > 0)
-            Positioned(
-              right: 12,
-              top: 12,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                  color: Colors.red,
-                  shape: BoxShape.circle,
-                ),
-                constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-                child: Text(
-                  badge > 99 ? '99+' : '$badge',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  textAlign: TextAlign.center,
+          Row(
+            children: [
+              cell(_buildTab(_Menu.friends)),
+              // 友達申請のタブには、届いている申請の数を出す
+              cell(
+                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: _badgeStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      debugPrint('友達申請バッジ取得エラー: ${snapshot.error}');
+                    }
+                    final int count = snapshot.hasData && !snapshot.hasError
+                        ? snapshot.data!.docs.length
+                        : 0;
+                    return _buildTab(_Menu.requests, badge: count);
+                  },
                 ),
               ),
-            ),
+              cell(_buildTab(_Menu.likes)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // 💡 2段目は、文字の長さに合わせた幅にして左に寄せる
+          Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: _buildTab(_Menu.likedBy, fitText: true),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: _buildTab(_Menu.footprints, fitText: true),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildRequestMenuItem() {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _badgeStream,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          debugPrint('友達申請バッジ取得エラー: ${snapshot.error}');
-        }
-        final int count = snapshot.hasData && !snapshot.hasError
-            ? snapshot.data!.docs.length
-            : 0;
-        return _buildMenuItem(_Menu.requests, badge: count);
-      },
+  /// fitText: true のときは、ボタンの幅を文字の長さに合わせる
+  Widget _buildTab(_Menu menu, {int badge = 0, bool fitText = false}) {
+    final bool selected = _selected == menu;
+    final Widget label = Text(
+      menu.label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.bold,
+        color: selected ? Colors.white : _kSubText,
+      ),
+    );
+    return Material(
+        color: selected ? AppColors.point : Colors.white,
+        borderRadius: BorderRadius.circular(30),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(30),
+          onTap: () => setState(() => _selected = menu),
+          child: Container(
+            height: 36,
+            padding: EdgeInsets.symmetric(horizontal: fitText ? 16 : 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: selected ? null : _kSoftShadow,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  menu.icon,
+                  size: 16,
+                  color: selected ? Colors.white : _kSubText,
+                ),
+                const SizedBox(width: 4),
+                // 幅が決まっているボタンは、入りきらない文字を「…」にする
+                if (fitText) label else Flexible(child: label),
+                if (badge > 0) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 18),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      badge > 99 ? '99+' : '$badge',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+    );
+  }
+
+  // トーク画面を開く（友達一覧の「トーク」ボタン）
+  void _openTalk(_UserSummary user) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TalkScreen(
+          userName: user.name,
+          peerId: user.id,
+          peerImageUrl: user.imageUrl,
+        ),
+      ),
     );
   }
 
@@ -369,9 +472,37 @@ class _FriendsScreenState extends State<FriendsScreen> {
           itemBuilder: (context, user) => _UserTile(
             user: user,
             onTap: () => _openProfile(user.id),
-            trailing: IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: () => _showActionSheet(user),
+            onLongPress: () => _showActionSheet(user),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 💡 トーク画面を開く
+                OutlinedButton.icon(
+                  onPressed: () => _openTalk(user),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
+                  label: const Text(
+                    'トーク',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.point,
+                    side: BorderSide(color: AppColors.point, width: 1.5),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                SizedBox(
+                  width: 32,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: 'メニュー',
+                    icon: const Icon(Icons.more_vert_rounded, color: _kSubText),
+                    onPressed: () => _showActionSheet(user),
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -457,6 +588,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             final profiles = profilesSnap.data!;
 
             return ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: docs.length,
               itemBuilder: (context, index) {
                 final String requestId = docs[index].id;
@@ -870,6 +1002,7 @@ class _PaginatedUserListState extends State<_PaginatedUserList> {
       onRefresh: refresh,
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: _items.length + (showFooter ? 1 : 0),
         itemBuilder: (context, index) {
           if (index < _items.length) {
@@ -1052,6 +1185,7 @@ class _InboxListState extends State<_InboxList> {
       onRefresh: _refresh,
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: headerCount + _items.length + (showFooter ? 1 : 0),
         itemBuilder: (context, index) {
           if (_locked && index == 0) {
@@ -1259,27 +1393,73 @@ class _ReportDialogState extends State<_ReportDialog> {
 // 小さな共通ウィジェット
 // ----------------------------------------------------------------------------
 class _UserTile extends StatelessWidget {
-  const _UserTile({required this.user, required this.onTap, this.trailing});
+  const _UserTile({
+    required this.user,
+    required this.onTap,
+    this.trailing,
+    this.onLongPress,
+  });
 
   final _UserSummary user;
   final VoidCallback onTap;
   final Widget? trailing;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: _Avatar(url: user.imageUrl),
-      title: Row(
-        children: [
-          Flexible(child: Text(user.name, overflow: TextOverflow.ellipsis)),
-          if (user.gender != null) ...[
-            const SizedBox(width: 6),
-            _GenderBadge(gender: user.gender!),
-          ],
-        ],
-      ),
-      trailing: trailing,
+    final tags = user.tags
+        .map((t) => t.endsWith('好き') ? t : '$t好き')
+        .join('・');
+    return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+        child: Row(
+          children: [
+            _Avatar(url: user.imageUrl),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          user.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            color: _kNavy,
+                          ),
+                        ),
+                      ),
+                      if (user.gender != null) ...[
+                        const SizedBox(width: 6),
+                        _GenderBadge(gender: user.gender!),
+                      ],
+                    ],
+                  ),
+                  if (tags.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      tags,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, color: _kSubText),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1292,11 +1472,11 @@ class _Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasImage = url.isNotEmpty;
     return CircleAvatar(
-      radius: 22,
-      backgroundColor: Colors.grey[200],
+      radius: 26,
+      backgroundColor: AppColors.bgblue,
       // 💡 一覧ではフルサイズ画像をデコードせず縮小してメモリを節約する
       backgroundImage: hasImage
-          ? ResizeImage(NetworkImage(url), width: 132)
+          ? ResizeImage(NetworkImage(url), width: 156)
           : null,
       onBackgroundImageError: hasImage ? (_, __) {} : null,
       child: hasImage ? null : const Icon(Icons.person, color: Colors.grey),
@@ -1513,6 +1693,96 @@ class _LoadingFooter extends StatelessWidget {
           height: 20,
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 画面下のバナー広告
+// 💡 画面の横幅に合わせた大きさ（アンカー型アダプティブバナー）で表示する。
+//    読み込めなかったときは何も表示しない（すき間も作らない）
+// ----------------------------------------------------------------------------
+class _BottomBannerAd extends StatefulWidget {
+  const _BottomBannerAd();
+
+  @override
+  State<_BottomBannerAd> createState() => _BottomBannerAdState();
+}
+
+class _BottomBannerAdState extends State<_BottomBannerAd> {
+  // 💡 広告の準備（初期化）はアプリ全体で1回だけ
+  static Future<InitializationStatus>? _initFuture;
+
+  BannerAd? _ad;
+  bool _loaded = false;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 画面の横幅が分かってから読み込む（1回だけ）
+    if (!_started) {
+      _started = true;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      _initFuture ??= MobileAds.instance.initialize();
+      await _initFuture;
+      if (!mounted) return;
+
+      final int width = MediaQuery.sizeOf(context).width.truncate();
+      final AdSize? size =
+          await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(width);
+      if (!mounted || size == null) return;
+
+      final ad = BannerAd(
+        adUnitId: Platform.isIOS ? _kFriendsBannerIdIOS : _kFriendsBannerIdAndroid,
+        size: size,
+        request: const AdRequest(),
+        listener: BannerAdListener(
+          onAdLoaded: (ad) {
+            if (!mounted) {
+              ad.dispose();
+              return;
+            }
+            setState(() => _loaded = true);
+          },
+          onAdFailedToLoad: (ad, error) {
+            debugPrint('広告の読み込みエラー: $error');
+            ad.dispose();
+            if (mounted) setState(() => _ad = null);
+          },
+        ),
+      );
+      _ad = ad;
+      await ad.load();
+    } catch (e) {
+      debugPrint('広告の準備エラー: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _ad?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ad = _ad;
+    if (!_loaded || ad == null) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      alignment: Alignment.center,
+      child: SizedBox(
+        width: ad.size.width.toDouble(),
+        height: ad.size.height.toDouble(),
+        child: AdWidget(ad: ad),
       ),
     );
   }

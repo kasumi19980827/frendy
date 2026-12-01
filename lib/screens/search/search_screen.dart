@@ -137,6 +137,123 @@ class _Candidate {
 }
 
 // ============================================================================
+// この画面だけの見た目（空と雲のデザイン）
+// 💡 色を変えたいときは、ここの数字を変えるだけ
+// ============================================================================
+const Color _kBlue = Color(0xFF6FA6E8); // ロゴ・アイコン
+const Color _kBlueSoft = Color(0xFFE5F0FC); // タグの背景など
+const Color _kChipText = Color(0xFF5B8FCF); // タグの文字
+const Color _kNavy = Color(0xFF34507A); // 見出し・名前
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const double _kPhotoAspect = 1.3; // カードの写真の「横÷縦」
+
+// ----------------------------------------------------------------------------
+// カテゴリー（タップすると、そのカテゴリーの人だけを表示する）
+// 💡 表示するのは、プロフィール編集の「好きなカテゴリー」で
+//    そのカテゴリーを選んでいる人だけ（文章から推測して分けることはしない）
+// 💡 label は、プロフィール編集の選択肢（kFavoriteCategories）と同じ文字にする
+// ----------------------------------------------------------------------------
+class _Category {
+  const _Category(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+const List<_Category> _kCategories = [
+  _Category('ゲーム', Icons.sports_esports_rounded),
+  _Category('音楽', Icons.music_note_rounded),
+  _Category('勉強', Icons.menu_book_rounded),
+  _Category('カフェ', Icons.local_cafe_rounded),
+  _Category('映画', Icons.movie_rounded),
+  _Category('旅行', Icons.flight_rounded),
+  _Category('動物', Icons.pets_rounded),
+  _Category('その他', Icons.apps_rounded),
+];
+
+// カテゴリーの四角いボタン
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? _kBlueSoft : Colors.white.withValues(alpha: 0.9),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(
+          color: selected ? _kBlue : Colors.white,
+          width: selected ? 2 : 1.5,
+        ),
+      ),
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: _kBlue, size: 34),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: _kNavy,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ユーザーカードの白いふち（角丸・白い枠・うすい影）
+class _CardShell extends StatelessWidget {
+  const _CardShell({required this.child, required this.onTap});
+
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white, width: 3),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1F6FA6E8),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(19),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: child),
+      ),
+    );
+  }
+}
+
+
+// ============================================================================
 // 画面
 // ============================================================================
 class SearchScreen extends StatefulWidget {
@@ -147,8 +264,8 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  final ScrollController _gridController = ScrollController();
-  final ScrollController _listController = ScrollController();
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
 
   late final String _myId;
@@ -162,6 +279,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final List<String> _selectedTags = [];
   String _selectedTab = 'recommend'; // 'all'（ユーザー）/ 'recommend'（おすすめ）
   bool _isManualSelection = false;
+  int? _categoryIndex; // 選んでいるカテゴリー（null＝選んでいない）
 
   // 自分の情報
   bool _initializing = true;
@@ -186,16 +304,15 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     _myId = FirebaseAuth.instance.currentUser?.uid ?? '';
-    _gridController.addListener(() => _onScroll(_gridController));
-    _listController.addListener(() => _onScroll(_listController));
+    _scrollController.addListener(() => _onScroll(_scrollController));
     if (_myId.isNotEmpty) _init();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _gridController.dispose();
-    _listController.dispose();
+    _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -337,6 +454,13 @@ class _SearchScreenState extends State<SearchScreen> {
       // 💡 すべての単語が含まれている人だけを表示する（AND検索）
       //    例：「愛知　ぽけもん」→ 居住地が愛知で、趣味にポケモンがある人
       if (!words.every(text.contains)) return false;
+    }
+
+    // 💡 カテゴリー：好きなカテゴリーで、そのカテゴリーを選んでいる人だけ
+    final cat = _categoryIndex;
+    if (cat != null &&
+        !_stringList(d['favoriteCategories']).contains(_kCategories[cat].label)) {
+      return false;
     }
 
     final age = _ageOf(d);
@@ -608,7 +732,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   // ==========================================================================
-  // 画面
+  // 画面（空と雲の背景・カテゴリー・おすすめのユーザー）
   // ==========================================================================
   @override
   Widget build(BuildContext context) {
@@ -625,114 +749,322 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    return PatternBackground(
-      child: Scaffold(
-        backgroundColor: AppColors.scaffoldBg,
-        appBar: AppBar(
-          backgroundColor: AppColors.appbarBg,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          // backgroundColor: Colors.white,
-          elevation: 0,
-          centerTitle: false,
-          titleSpacing: 0,
-          title: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            child: Row(
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Stack(
+        children: [
+          // 💡 背景（画面に固定。スクロールしても動かない）
+          //    ・着せ替えで「もよう」や「雲」を選んでいるとき → その背景
+          //    ・カラー（水色など）のとき → 今まで通りの白い背景
+          const Positioned.fill(
+            child: PatternBackground(child: SizedBox.expand()),
+          ),
+          SafeArea(
+            bottom: false,
+            child: RefreshIndicator(
+              onRefresh: () async => _reload(),
+              child: CustomScrollView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(child: _buildHeader()),
+                  SliverToBoxAdapter(child: _buildSearchBar(context)),
+                  SliverToBoxAdapter(
+                    child: _buildSectionTitle(
+                      icon: Icons.auto_awesome_rounded,
+                      title: 'カテゴリーから探す',
+                      actionLabel: 'もっと見る',
+                      onAction: () => _showFilterSheet(context),
+                    ),
+                  ),
+                  _buildCategoryGrid(),
+                  SliverToBoxAdapter(
+                    child: _buildSectionTitle(
+                      icon: Icons.favorite_rounded,
+                      title: _selectedTab == 'recommend'
+                          ? 'おすすめのユーザー'
+                          : 'みんなのユーザー',
+                      actionLabel: _selectedTab == 'recommend'
+                          ? 'みんなを見る'
+                          : 'おすすめを見る',
+                      onAction: () => _switchTab(
+                        _selectedTab == 'recommend' ? 'all' : 'recommend',
+                      ),
+                    ),
+                  ),
+                  ..._buildResultSlivers(context),
+                  const SliverToBoxAdapter(child: SizedBox(height: 32)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _switchTab(String tab) {
+    if (_selectedTab == tab) return;
+    setState(() {
+      _isManualSelection = true;
+      _selectedTab = tab;
+    });
+    _reload();
+  }
+
+  // --- いちばん上：frendy のロゴと、表示切り替え・絞り込みのボタン ---
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 14, 12, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildTabButton('ユーザー', 'all'),
-                const SizedBox(width: 12),
-                _buildTabButton('おすすめ', 'recommend'),
-                const Spacer(),
-                const Text(
-                  'Frendy',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black87,
-                    fontSize: 16,
-                  ),
+                Row(
+                  children: [
+                    const Text(
+                      'frendy',
+                      style: TextStyle(
+                        fontSize: 40,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                        fontStyle: FontStyle.italic,
+                        letterSpacing: -0.5,
+                        color: _kBlue,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Transform.rotate(
+                      angle: 0.2,
+                      child: const Icon(
+                        Icons.favorite_border_rounded,
+                        color: _kBlue,
+                        size: 30,
+                      ),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  // 💡 表示切り替えのマークは、塗りつぶしなし（線だけ）のアイコンにする
-                  icon: Icon(
-                    _isTwoColumn
-                        ? Icons.view_agenda_outlined
-                        : Icons.grid_view_outlined,
+                const SizedBox(height: 6),
+                const Text(
+                  '好きなことで、友達になろう。',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: _kNavy,
                   ),
-                  onPressed: () => setState(() => _isTwoColumn = !_isTwoColumn),
                 ),
               ],
             ),
           ),
-        ),
-        body: Column(
-          children: [
-            _buildSearchBar(context),
-            Expanded(child: _buildResults()),
+          // 💡 1列・2列の切り替え
+          IconButton(
+            tooltip: _isTwoColumn ? '1列で表示' : '2列で表示',
+            icon: Icon(
+              _isTwoColumn
+                  ? Icons.view_agenda_outlined
+                  : Icons.grid_view_outlined,
+              color: _kBlue,
+              size: 28,
+            ),
+            onPressed: () => setState(() => _isTwoColumn = !_isTwoColumn),
+          ),
+          // 💡 絞り込み（タグ・性別・年齢）
+          IconButton(
+            tooltip: '絞り込み',
+            icon: const Icon(Icons.tune_rounded, color: _kBlue, size: 28),
+            onPressed: () => _showFilterSheet(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- 白くて丸い検索欄 ---
+  Widget _buildSearchBar(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+      child: Container(
+        height: 54,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(30),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x1A5B8FCF),
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
           ],
+        ),
+        child: TextField(
+          controller: _searchController,
+          maxLength: 50,
+          textInputAction: TextInputAction.search,
+          onChanged: (value) {
+            _searchKeyword = value;
+            _scheduleReload(const Duration(milliseconds: 500));
+          },
+          style: const TextStyle(fontSize: 15, color: _kNavy),
+          decoration: const InputDecoration(
+            hintText: '趣味・好きなこと・キーワードで検索',
+            hintStyle: TextStyle(fontSize: 14, color: _kSubText),
+            counterText: '',
+            border: InputBorder.none,
+            prefixIcon: Padding(
+              padding: EdgeInsets.only(left: 14, right: 6),
+              child: Icon(Icons.search_rounded, color: _kSubText, size: 26),
+            ),
+            contentPadding: EdgeInsets.symmetric(vertical: 16),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildResults() {
-    if (_initializing) return const Center(child: CircularProgressIndicator());
-    if (_initFailed) {
-      return _buildRetry('読み込みに失敗しました', _init);
-    }
-    if (_results.isEmpty) {
-      if (_loading) return const Center(child: CircularProgressIndicator());
-      if (_loadFailed) return _buildRetry('読み込みに失敗しました', _reload);
-      return RefreshIndicator(
-        onRefresh: () async => _reload(),
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: const [
-            SizedBox(height: 160),
-            Center(
-              child: Text(
-                '見つかりませんでした',
-                style: TextStyle(color: Colors.grey, fontSize: 15),
+  // --- 見出し（アイコン・タイトル・右の「もっと見る ＞」）---
+  Widget _buildSectionTitle({
+    required IconData icon,
+    required String title,
+    required String actionLabel,
+    required VoidCallback onAction,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 24, 12, 10),
+      child: Row(
+        children: [
+          Icon(icon, color: _kBlue, size: 24),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: _kNavy,
               ),
             ),
-          ],
-        ),
-      );
-    }
-
-    final int footer = (_loading || _loadFailed || _hasMore) ? 1 : 0;
-
-    final Widget list = _isTwoColumn
-        ? GridView.builder(
-            controller: _gridController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-              childAspectRatio: 0.65,
+          ),
+          TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(foregroundColor: _kBlue),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  actionLabel,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, size: 20),
+              ],
             ),
-            itemCount: _results.length + footer,
-            itemBuilder: (context, index) {
-              if (index >= _results.length) return _buildFooter();
-              final c = _results[index];
-              return _buildModernUserCard(context, userId: c.id, data: c.data);
-            },
-          )
-        : ListView.builder(
-            controller: _listController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            itemCount: _results.length + footer,
-            itemBuilder: (context, index) {
-              if (index >= _results.length) return _buildFooter();
-              final c = _results[index];
-              return _buildOneColumnCard(context, userId: c.id, data: c.data);
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- カテゴリー（4列×2段）---
+  // 💡 タップするとそのカテゴリーの人だけ表示。もう一度タップで解除。
+  Widget _buildCategoryGrid() {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 4,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.08,
+        ),
+        delegate: SliverChildBuilderDelegate((context, i) {
+          final bool selected = _categoryIndex == i;
+          return _CategoryTile(
+            icon: _kCategories[i].icon,
+            label: _kCategories[i].label,
+            selected: selected,
+            onTap: () {
+              setState(() => _categoryIndex = selected ? null : i);
+              _reload();
             },
           );
+        }, childCount: _kCategories.length),
+      ),
+    );
+  }
 
-    return RefreshIndicator(onRefresh: () async => _reload(), child: list);
+  // --- 検索結果（読み込み中・失敗・0人・一覧）---
+  List<Widget> _buildResultSlivers(BuildContext context) {
+    Widget message(Widget child) => SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: child),
+      ),
+    );
+
+    if (_initializing) return [message(const CircularProgressIndicator())];
+    if (_initFailed) return [message(_buildRetry('読み込みに失敗しました', _init))];
+    if (_results.isEmpty) {
+      if (_loading) return [message(const CircularProgressIndicator())];
+      if (_loadFailed) {
+        return [message(_buildRetry('読み込みに失敗しました', _reload))];
+      }
+      return [
+        message(
+          const Text(
+            '見つかりませんでした',
+            style: TextStyle(color: _kSubText, fontSize: 15),
+          ),
+        ),
+      ];
+    }
+
+    final bool showFooter = _loading || _loadFailed || _hasMore;
+    final Widget footer = SliverToBoxAdapter(child: _buildFooter());
+
+    if (!_isTwoColumn) {
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate((context, index) {
+              final c = _results[index];
+              return _buildOneColumnCard(context, userId: c.id, data: c.data);
+            }, childCount: _results.length),
+          ),
+        ),
+        if (showFooter) footer,
+      ];
+    }
+
+    // 💡 カードの高さ＝写真の高さ＋文字の部分（好きなことは2行まで）
+    const double spacing = 14;
+    final double cardWidth =
+        (MediaQuery.sizeOf(context).width - 20 * 2 - spacing) / 2;
+    final double cardHeight = cardWidth / _kPhotoAspect + 112;
+
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        sliver: SliverGrid(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: spacing,
+            mainAxisSpacing: spacing,
+            mainAxisExtent: cardHeight,
+          ),
+          delegate: SliverChildBuilderDelegate((context, index) {
+            final c = _results[index];
+            return _buildModernUserCard(context, userId: c.id, data: c.data);
+          }, childCount: _results.length),
+        ),
+      ),
+      if (showFooter) footer,
+    ];
   }
 
   Widget _buildFooter() {
@@ -764,15 +1096,13 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildRetry(String message, VoidCallback onRetry) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(message, style: const TextStyle(color: Colors.grey)),
-          const SizedBox(height: 8),
-          TextButton(onPressed: onRetry, child: const Text('再読み込み')),
-        ],
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(message, style: const TextStyle(color: _kSubText)),
+        const SizedBox(height: 8),
+        TextButton(onPressed: onRetry, child: const Text('再読み込み')),
+      ],
     );
   }
 
@@ -785,6 +1115,36 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  // 「26歳」のような年齢
+  String _ageLabel(Map<String, dynamic> d) {
+    final age = _ageOf(d);
+    return age > 0 ? '$age歳' : '--';
+  }
+
+  // 写真（読み込み中・失敗・なしのときの表示もそろえる）
+  Widget _buildPhoto(String? imageUrl, int cacheWidth) {
+    if (imageUrl == null) {
+      return Container(
+        color: _kBlueSoft,
+        child: const Center(
+          child: Icon(Icons.person_rounded, size: 44, color: _kBlue),
+        ),
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: imageUrl,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      memCacheWidth: cacheWidth,
+      placeholder: (_, __) => Container(color: _kBlueSoft),
+      errorWidget: (_, __, ___) => Container(
+        color: _kBlueSoft,
+        child: const Icon(Icons.broken_image_outlined, color: _kSubText),
+      ),
+    );
+  }
+
   // 1カラム（リスト形式）用のカード
   Widget _buildOneColumnCard(
     BuildContext context, {
@@ -792,33 +1152,19 @@ class _SearchScreenState extends State<SearchScreen> {
     required Map<String, dynamic> data,
   }) {
     final String name = _str(data, 'name', '名前なし');
-    final int ageNum = _ageOf(data);
-    final String age = ageNum > 0 ? '$ageNum' : '--';
-    final String gender = _str(data, 'gender', '未設定');
+    final String location = _str(data, 'location', '未設定');
+    final String gender = _str(data, 'gender');
     final String hobby = _str(data, 'hobby', '未設定');
     final String recentInterest = _str(data, 'recentInterest', '未設定');
     final String target = _str(data, 'idealFriend', '未設定');
-    final String? imageUrl = _firstImageUrl(data);
-
-    final IconData genderIcon = gender == '男性'
-        ? Icons.male
-        : (gender == '女性' ? Icons.female : Icons.transgender);
-    final Color genderColor = gender == '男性'
-        ? Colors.blue
-        : (gender == '女性' ? Colors.pink : Colors.purple);
-
     final int cacheWidth =
         (MediaQuery.sizeOf(context).width *
                 MediaQuery.devicePixelRatioOf(context))
             .round();
 
-    return Card(
-      color: Colors.white,
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      clipBehavior: Clip.antiAlias,
-      elevation: 2,
-      child: InkWell(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      child: _CardShell(
         onTap: () => _openProfile(userId, data),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -826,31 +1172,10 @@ class _SearchScreenState extends State<SearchScreen> {
             SizedBox(
               height: 280,
               width: double.infinity,
-              child: imageUrl != null
-                  ? CachedNetworkImage(
-                      imageUrl: imageUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: cacheWidth,
-                      placeholder: (_, __) => Container(color: Colors.grey[50]),
-                      errorWidget: (_, __, ___) => Container(
-                        color: Colors.grey[100],
-                        child: const Icon(
-                          Icons.broken_image,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    )
-                  : Container(
-                      color: Colors.grey[100],
-                      child: const Icon(
-                        Icons.person,
-                        size: 80,
-                        color: Colors.grey,
-                      ),
-                    ),
+              child: _buildPhoto(_firstImageUrl(data), cacheWidth),
             ),
             Padding(
-              padding: const EdgeInsets.all(20.0),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -863,34 +1188,27 @@ class _SearchScreenState extends State<SearchScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontWeight: FontWeight.w900,
-                            fontSize: 24,
-                            color: Colors.black87,
+                            fontSize: 22,
+                            color: _kNavy,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '$age歳',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          color: Colors.black54,
-                        ),
-                      ),
-                      if (gender != '未設定') ...[
-                        const SizedBox(width: 4),
-                        Icon(genderIcon, color: genderColor, size: 20),
-                      ],
+                      if (gender.isNotEmpty) _buildGenderBadge(gender),
                     ],
                   ),
-                  const SizedBox(height: 20),
-                  _buildSectionTitle('好きなこと'),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${_ageLabel(data)}・$location',
+                    style: const TextStyle(fontSize: 13, color: _kSubText),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildItemTitle('好きなこと'),
                   _buildBodyText(hobby),
-                  const SizedBox(height: 16),
-                  _buildSectionTitle('最近ハマっていること'),
+                  const SizedBox(height: 14),
+                  _buildItemTitle('最近ハマっていること'),
                   _buildBodyText(recentInterest),
-                  const SizedBox(height: 16),
-                  _buildSectionTitle('どんな友達が欲しい？'),
+                  const SizedBox(height: 14),
+                  _buildItemTitle('どんな友達が欲しい？'),
                   _buildBodyText(target),
                 ],
               ),
@@ -910,6 +1228,21 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  Widget _buildItemTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 13,
+          color: _kBlue,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+
   // 2カラム（グリッド形式）用のカード
   Widget _buildModernUserCard(
     BuildContext context, {
@@ -917,146 +1250,70 @@ class _SearchScreenState extends State<SearchScreen> {
     required Map<String, dynamic> data,
   }) {
     final String name = _str(data, 'name', '名前なし');
-    final int ageNum = _ageOf(data);
-    final String age = ageNum > 0 ? '$ageNum' : '--';
     final String location = _str(data, 'location', '未設定');
-    // 💡 2カラムのカードには「好きなこと」を表示する
-    final String hobby = _str(data, 'hobby', '好きなことはまだありません。');
     final String gender = _str(data, 'gender');
-    final String? imageUrl = _firstImageUrl(data);
-
+    final String hobby = _str(data, 'hobby');
     final int cacheWidth =
         (MediaQuery.sizeOf(context).width /
                 2 *
                 MediaQuery.devicePixelRatioOf(context))
             .round();
 
-    return InkWell(
+    return _CardShell(
       onTap: () => _openProfile(userId, data),
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 5,
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(20),
-                ),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: double.infinity,
-                  child: imageUrl != null
-                      ? CachedNetworkImage(
-                          imageUrl: imageUrl,
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          height: double.infinity,
-                          memCacheWidth: cacheWidth,
-                          placeholder: (_, __) =>
-                              Container(color: Colors.grey[50]),
-                          errorWidget: (_, __, ___) => Container(
-                            color: Colors.grey[100],
-                            child: const Icon(
-                              Icons.broken_image,
-                              size: 24,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        )
-                      : Container(
-                          color: Colors.grey[100],
-                          child: const Center(
-                            child: Icon(
-                              Icons.person,
-                              size: 40,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ),
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 4,
-              child: Padding(
-                padding: const EdgeInsets.all(10.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: _kPhotoAspect,
+            child: _buildPhoto(_firstImageUrl(data), cacheWidth),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Text(
-                          '$age歳',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        if (gender.isNotEmpty) ...[
-                          const SizedBox(width: 4),
-                          _buildGenderBadge(gender),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.location_on,
-                          size: 14,
-                          color: AppColors.point,
-                        ),
-                        const SizedBox(width: 2),
-                        Expanded(
-                          child: Text(
-                            location,
-                            style: const TextStyle(fontSize: 13),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Flexible(
+                    Expanded(
                       child: Text(
-                        hobby,
-                        maxLines: 2,
+                        name,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, height: 1.3),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          color: _kNavy,
+                        ),
                       ),
                     ),
+                    if (gender.isNotEmpty) _buildGenderBadge(gender),
                   ],
                 ),
-              ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_ageLabel(data)}・$location',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: _kSubText),
+                ),
+                const SizedBox(height: 6),
+                // 💡 好きなこと（2行まで。長いときは「…」で省略）
+                Text(
+                  hobby,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: _kChipText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1075,100 +1332,6 @@ class _SearchScreenState extends State<SearchScreen> {
         shape: BoxShape.circle,
       ),
       child: Icon(icon, color: color, size: 12),
-    );
-  }
-
-  Widget _buildSectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 13,
-          color: AppColors.point,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.5,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabButton(String label, String tabValue) {
-    final bool isSelected = _selectedTab == tabValue;
-    return GestureDetector(
-      onTap: () {
-        if (_selectedTab == tabValue) return;
-        setState(() {
-          _isManualSelection = true;
-          _selectedTab = tabValue;
-        });
-        _reload();
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              color: isSelected ? Colors.black87 : Colors.black38,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Container(
-            height: 2,
-            width: 24,
-            color: isSelected ? AppColors.point : Colors.transparent,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16.0),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              maxLength: 50,
-              onChanged: (value) {
-                _searchKeyword = value;
-                _scheduleReload(const Duration(milliseconds: 500));
-              },
-              decoration: InputDecoration(
-                hintText: 'キーワードで検索',
-                counterText: '',
-                prefixIcon: const Icon(
-                  Icons.search,
-                  color: Colors.grey,
-                  size: 22,
-                ),
-                filled: true,
-                fillColor: Colors.grey[100],
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.grey[100],
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: IconButton(
-              icon: const Icon(Icons.tune, color: Colors.blueGrey),
-              onPressed: () => _showFilterSheet(context),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1195,6 +1358,41 @@ class _SearchScreenState extends State<SearchScreen> {
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                       ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // --- 好きなカテゴリー（上のカテゴリーのボタンと同じ）---
+                    const Text(
+                      '好きなカテゴリーで絞り込む',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (var i = 0; i < _kCategories.length; i++)
+                          ChoiceChip(
+                            avatar: Icon(
+                              _kCategories[i].icon,
+                              size: 16,
+                              color: _kBlue,
+                            ),
+                            label: Text(_kCategories[i].label),
+                            selected: _categoryIndex == i,
+                            selectedColor: AppColors.point.withValues(
+                              alpha: 0.2,
+                            ),
+                            onSelected: (_) {
+                              // もう一度押すと解除
+                              setSheetState(() {
+                                _categoryIndex = _categoryIndex == i ? null : i;
+                              });
+                              setState(() {}); // 上のカテゴリーのボタンにも反映
+                              _scheduleReload();
+                            },
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 24),
 
