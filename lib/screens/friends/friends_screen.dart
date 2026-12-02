@@ -47,7 +47,8 @@ const List<BoxShadow> _kSoftShadow = [
 //    ⚠️【リリース前に必ず差し替え】今は Google が用意している「テスト用」のID。
 //    AdMob で作った本番の広告ユニットID（ca-app-pub-xxxx/yyyy）に変える
 const String _kFriendsBannerIdIOS = 'ca-app-pub-3940256099942544/2934735716';
-const String _kFriendsBannerIdAndroid = 'ca-app-pub-3940256099942544/6300978111';
+const String _kFriendsBannerIdAndroid =
+    'ca-app-pub-3940256099942544/6300978111';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 
@@ -264,7 +265,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // --- いちばん上：大きな「友達」の見出し ---
+              // --- いちばん上：左はしに「frendy」のロゴ ---
               //    （マイページから開いたときは、左に戻るボタンを出す）
               Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -284,14 +285,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                         ),
                         onPressed: () => Navigator.pop(context),
                       ),
-                    const Text(
-                      '友達',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w900,
-                        color: _kNavy,
-                      ),
-                    ),
+                    const _FrendyLogo(),
                   ],
                 ),
               ),
@@ -322,8 +316,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
   }
 
   // --- 上のタブ（2段にして、全部が画面に入るようにする）---
-  //    1段目：友達一覧・友達申請・いいねした
-  //    2段目：いいねされた・足跡（文字の長さに合わせた幅）
+  //    1段目：友達一覧・友達申請
+  //    2段目：いいねした・いいねされた・足跡
   Widget _buildTabs() {
     Widget cell(Widget child) => Expanded(
       child: Padding(
@@ -354,21 +348,15 @@ class _FriendsScreenState extends State<FriendsScreen> {
                   },
                 ),
               ),
-              cell(_buildTab(_Menu.likes)),
             ],
           ),
           const SizedBox(height: 8),
-          // 💡 2段目は、文字の長さに合わせた幅にして左に寄せる
+          // 💡 2段目は3つを同じ幅で並べる（画面からはみ出さないように）
           Row(
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: _buildTab(_Menu.likedBy, fitText: true),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: _buildTab(_Menu.footprints, fitText: true),
-              ),
+              cell(_buildTab(_Menu.likes)),
+              cell(_buildTab(_Menu.likedBy)),
+              cell(_buildTab(_Menu.footprints)),
             ],
           ),
         ],
@@ -390,57 +378,57 @@ class _FriendsScreenState extends State<FriendsScreen> {
       ),
     );
     return Material(
-        color: selected ? AppColors.point : Colors.white,
+      color: selected ? AppColors.point : Colors.white,
+      borderRadius: BorderRadius.circular(30),
+      child: InkWell(
         borderRadius: BorderRadius.circular(30),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(30),
-          onTap: () => setState(() => _selected = menu),
-          child: Container(
-            height: 36,
-            padding: EdgeInsets.symmetric(horizontal: fitText ? 16 : 6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(30),
-              boxShadow: selected ? null : _kSoftShadow,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  menu.icon,
-                  size: 16,
-                  color: selected ? Colors.white : _kSubText,
-                ),
-                const SizedBox(width: 4),
-                // 幅が決まっているボタンは、入りきらない文字を「…」にする
-                if (fitText) label else Flexible(child: label),
-                if (badge > 0) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 18),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.red,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      badge > 99 ? '99+' : '$badge',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
+        onTap: () => setState(() => _selected = menu),
+        child: Container(
+          height: 36,
+          padding: EdgeInsets.symmetric(horizontal: fitText ? 16 : 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(30),
+            boxShadow: selected ? null : _kSoftShadow,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                menu.icon,
+                size: 16,
+                color: selected ? Colors.white : _kSubText,
+              ),
+              const SizedBox(width: 4),
+              // 幅が決まっているボタンは、入りきらない文字を「…」にする
+              if (fitText) label else Flexible(child: label),
+              if (badge > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  constraints: const BoxConstraints(minWidth: 18),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.red,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    badge > 99 ? '99+' : '$badge',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
+      ),
     );
   }
 
@@ -1407,9 +1395,7 @@ class _UserTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tags = user.tags
-        .map((t) => t.endsWith('好き') ? t : '$t好き')
-        .join('・');
+    final tags = user.tags.map((t) => t.endsWith('好き') ? t : '$t好き').join('・');
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
@@ -1740,7 +1726,9 @@ class _BottomBannerAdState extends State<_BottomBannerAd> {
       if (!mounted || size == null) return;
 
       final ad = BannerAd(
-        adUnitId: Platform.isIOS ? _kFriendsBannerIdIOS : _kFriendsBannerIdAndroid,
+        adUnitId: Platform.isIOS
+            ? _kFriendsBannerIdIOS
+            : _kFriendsBannerIdAndroid,
         size: size,
         request: const AdRequest(),
         listener: BannerAdListener(
@@ -1784,6 +1772,42 @@ class _BottomBannerAdState extends State<_BottomBannerAd> {
         height: ad.size.height.toDouble(),
         child: AdWidget(ad: ad),
       ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 左上の「frendy」ロゴ（ホームの上のバーと同じ見た目）
+// ----------------------------------------------------------------------------
+class _FrendyLogo extends StatelessWidget {
+  const _FrendyLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'frendy',
+          style: TextStyle(
+            fontSize: 30,
+            height: 1.1,
+            fontWeight: FontWeight.w800,
+            fontStyle: FontStyle.italic,
+            letterSpacing: -0.5,
+            color: AppColors.point,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Transform.rotate(
+          angle: 0.2,
+          child: Icon(
+            Icons.favorite_border_rounded,
+            color: AppColors.point,
+            size: 22,
+          ),
+        ),
+      ],
     );
   }
 }

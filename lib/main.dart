@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/screens/auth/email_verification_pending_screen.dart';
 import 'package:matching_app/screens/auth/login_screen.dart';
+import 'package:matching_app/screens/bestie/bestie_screen.dart';
 import 'package:matching_app/screens/board/board_screen.dart';
 import 'package:matching_app/screens/friends/friends_screen.dart';
 import 'package:matching_app/screens/home/home_screen.dart';
@@ -149,6 +150,10 @@ void _rebuildAll(BuildContext context) {
   if (context.mounted) (context as Element).visitChildren(rebuild);
 }
 
+// 仲良しのタブの最初の画面
+Route<dynamic> _bestieRoute(RouteSettings settings) =>
+    MaterialPageRoute(settings: settings, builder: (_) => const BestieScreen());
+
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key});
 
@@ -177,6 +182,9 @@ class _MyHomePageState extends State<MyHomePage> {
       if (kShowBoard) BoardScreen(), // 広場（kShowBoard が true のときだけ）
       MessageScreen(),
       FriendsScreen(),
+      // 💡 仲良しのタブは、中で画面を開いても下のメニューが消えないように、
+      //    タブの中に専用の「画面の積み重ね（Navigator）」を持たせる
+      Navigator(onGenerateRoute: _bestieRoute), // 仲良し（なかよしノート）
       MypageScreen(),
     ];
   }
@@ -217,6 +225,11 @@ class _MyHomePageState extends State<MyHomePage> {
             label: 'トーク',
           ),
           BottomNavigationBarItem(icon: _NavIcon(Icons.people), label: '友達'),
+          // 💡 仲良し（とくに仲良しな友達を9人まで登録するノート）。アイコンはノート
+          BottomNavigationBarItem(
+            icon: _NavIcon(Icons.note_alt_rounded),
+            label: '仲良し',
+          ),
           // 💡 運営からの個別メッセージに未読があると、アイコンの右上に赤い数字が出る
           BottomNavigationBarItem(
             icon: _NavIcon(Icons.account_circle, badge: _NavBadge.personal),

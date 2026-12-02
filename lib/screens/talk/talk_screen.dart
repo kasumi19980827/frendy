@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/constants/ng_words.dart';
 import 'package:matching_app/screens/auth/identity_verification_screen.dart';
+import 'package:matching_app/screens/bestie/bestie_note_screen.dart';
 
 // ============================================================================
 // トーク画面（1対1のメッセージ）
@@ -88,6 +89,9 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
   bool _isMarkingRead = false;
   bool _isForeground = true;
   DateTime _lastSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // 仲良しのお願いに返事をしている途中のメッセージ（連打防止）
+  final Set<String> _respondingIds = {};
 
   @override
   void initState() {
@@ -586,8 +590,14 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
             );
           }
 
-          final data = docs[index].data();
+          final doc = docs[index];
+          final data = doc.data();
           final bool isMe = data['senderId'] == _myId;
+          // 💡 仲良しのお願い（承認・拒否のボタンを出すメッセージ）
+          final bool isBestie = data['type'] == 'bestie_request';
+          // 💡 ふたりのノートに写真がのったお知らせ（「ノートを見る」ボタンを出す）
+          final bool isBestiePhoto = data['type'] == 'bestie_photo';
+          final rawStatus = data['requestStatus'];
           final DateTime date = _dateOf(data);
           final rawText = data['text'];
 
@@ -604,6 +614,11 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
                 isMe: isMe,
                 time: date,
                 isRead: isMe && _isReadByPeer(data),
+                bestieStatus: isBestie
+                    ? (rawStatus is String ? rawStatus : 'pending')
+                    : null,
+                messageId: doc.id,
+                showNoteButton: isBestiePhoto,
               ),
             ],
           );
@@ -749,12 +764,149 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
     );
   }
 
+  // ==========================================================================
+  // 仲良しのお願いに返事をする（承認・拒否）
+  // ==========================================================================
+  Future<void> _respondBestie(String messageId, bool accept) async {
+    if (_respondingIds.contains(messageId)) return;
+    setState(() => _respondingIds.add(messageId));
+    try {
+      await FirebaseFunctions.instanceFor(region: _kFunctionsRegion)
+          .httpsCallable(
+            'respondBestieRequest',
+            options: HttpsCallableOptions(timeout: _kNetworkTimeout),
+          )
+          .call({
+            'roomId': _chatRoomId,
+            'messageId': messageId,
+            'accept': accept,
+          });
+      _toast(accept ? '仲良しに登録しました💕' : 'お断りしました');
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint('仲良しの返事エラー: ${e.code} ${e.message}');
+      _toast(e.message ?? '送れませんでした。もう一度お試しください');
+    } catch (e) {
+      debugPrint('仲良しの返事エラー: $e');
+      _toast('送れませんでした。もう一度お試しください');
+    } finally {
+      if (mounted) setState(() => _respondingIds.remove(messageId));
+    }
+  }
+
+  // 写真のお知らせの下に出す「ノートを見る」ボタン
+  Widget _buildNoteButton() {
+    return OutlinedButton.icon(
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BestieNoteScreen(
+            peerId: widget.peerId,
+            peerName: widget.userName,
+            peerImageUrl: widget.peerImageUrl,
+          ),
+        ),
+      ),
+      icon: const Icon(Icons.photo_library_rounded, size: 16),
+      label: const Text(
+        'ノートを見る',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.point,
+        side: BorderSide(color: AppColors.point),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        minimumSize: const Size(0, 34),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+  }
+
+  // 仲良しのお願いの下に出す部分（ボタン、または結果）
+  Widget? _buildBestieFooter({
+    required bool isMe,
+    required String status,
+    required String messageId,
+  }) {
+    const small = TextStyle(fontSize: 12, color: Colors.grey);
+    if (status == 'accepted') {
+      return Text(
+        isMe ? '✅ 仲良しになりました' : '✅ 承認しました',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: AppColors.point,
+        ),
+      );
+    }
+    if (status == 'rejected') {
+      // 💡 送った側には「断られた」とは出さない（気まずくならないように）
+      return isMe ? null : const Text('お断りしました', style: small);
+    }
+    // まだ返事がない
+    if (isMe) return const Text('お返事を待っています', style: small);
+
+    final bool busy = _respondingIds.contains(messageId);
+    final Color point = AppColors.point;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ElevatedButton(
+          onPressed: busy ? null : () => _respondBestie(messageId, true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: point,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: Colors.grey[300],
+            elevation: 0,
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text(
+            '承認する',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(width: 8),
+        OutlinedButton(
+          onPressed: busy ? null : () => _respondBestie(messageId, false),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.grey[700],
+            side: BorderSide(color: Colors.grey[400]!),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text(
+            '拒否する',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildMessageBubble({
     required String text,
     required bool isMe,
     required DateTime? time,
     required bool isRead,
+    String? bestieStatus, // 仲良しのお願いのときだけ（pending / accepted / rejected）
+    String? messageId,
+    bool showNoteButton = false, // ふたりのノートの写真のお知らせのとき
   }) {
+    final Widget? bestieFooter = bestieStatus != null && messageId != null
+        ? _buildBestieFooter(
+            isMe: isMe,
+            status: bestieStatus,
+            messageId: messageId,
+          )
+        : showNoteButton
+        ? _buildNoteButton()
+        : null;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -801,10 +953,23 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
                   bottomRight: Radius.circular(isMe ? 2 : 14),
                 ),
               ),
-              child: Text(
-                text,
-                style: const TextStyle(fontSize: 15, height: 1.3),
-              ),
+              child: bestieFooter == null
+                  ? Text(
+                      text,
+                      style: const TextStyle(fontSize: 15, height: 1.3),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          text,
+                          style: const TextStyle(fontSize: 15, height: 1.3),
+                        ),
+                        const SizedBox(height: 10),
+                        bestieFooter,
+                      ],
+                    ),
             ),
           ),
           const SizedBox(width: 4),

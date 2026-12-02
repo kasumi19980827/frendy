@@ -26,10 +26,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 const String _kFunctionsRegion = 'asia-northeast1';
 
-// 限定バッジの見た目（ホーム画面と同じ色にそろえる）
-const Color _kSilverColor = Color(0xFF9E9E9E);
-const Color _kGoldColor = Color(0xFFFFB300);
-
 // 画面の文字色・影（トーク一覧・友達一覧とそろえる）
 const Color _kNavy = Color(0xFF34507A); // 名前・見出し
 const Color _kText = Color(0xFF4A5A70); // ふつうの文字
@@ -187,10 +183,6 @@ class _MypageScreenState extends State<MypageScreen> {
                 ? images.first as String
                 : '';
             final String name = _text(data['name']) ?? '名前未設定';
-            final rawBadge = data['badge'];
-            final String badge = rawBadge == 'gold' || rawBadge == 'silver'
-                ? rawBadge as String
-                : '';
             final rawPlan = data['plan'];
             // 💡 友達招待の無料体験中は、ストアでの解約が不要なので「フリー」扱いにする
             //    （ただし、体験前にストアで契約していたプランがあれば、そちらで判定する）
@@ -231,7 +223,6 @@ class _MypageScreenState extends State<MypageScreen> {
                   children: [
                     _buildHeader(
                       name: name,
-                      badge: badge,
                       imageUrl: imageUrl,
                       fullId: fullId,
                       shortId: shortId,
@@ -264,7 +255,6 @@ class _MypageScreenState extends State<MypageScreen> {
   // ==========================================================================
   Widget _buildHeader({
     required String name,
-    required String badge,
     required String imageUrl,
     required String fullId,
     required String shortId,
@@ -285,11 +275,6 @@ class _MypageScreenState extends State<MypageScreen> {
           top: 14,
           right: 120,
           child: Icon(Icons.star_rounded, size: 26, color: sparkle),
-        ),
-        Positioned(
-          top: 70,
-          left: 26,
-          child: Icon(Icons.favorite_border_rounded, size: 34, color: sparkle),
         ),
         Positioned(
           top: 125,
@@ -322,24 +307,40 @@ class _MypageScreenState extends State<MypageScreen> {
         // --- 中身 ---
         Column(
           children: [
-            // タイトル行：マイページ ／ 着せ替え・設定
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 4, 10, 0),
+            // タイトル行：frendy のロゴ（左はし） ／ 着せ替え・設定
+            // 💡 ロゴの位置はホームの上のバーと同じ（左から20・高さ56の真ん中）
+            Container(
+              height: 56,
+              padding: const EdgeInsets.fromLTRB(20, 0, 10, 0),
               child: Row(
                 children: [
-                  Text(
-                    'マイページ',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: _kNavy.withValues(alpha: 0.9),
-                    ),
-                  ),
+                  const _FrendyLogo(),
                   const Spacer(),
-                  IconButton(
-                    icon: Icon(Icons.palette_outlined, color: point),
-                    tooltip: '着せ替え',
-                    onPressed: () => showColorStyleSheet(context),
+                  // 💡 着せ替え：アイコンの左に「着せ替え」の文字を出す
+                  InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => showColorStyleSheet(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '着せ替え',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: point,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.palette_outlined, color: point),
+                        ],
+                      ),
+                    ),
                   ),
                   StreamBuilder<int>(
                     stream: _unreadStream,
@@ -455,10 +456,6 @@ class _MypageScreenState extends State<MypageScreen> {
                       ),
                     ),
                   ),
-                  if (badge.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    _BadgeIcon(badge: badge),
-                  ],
                 ],
               ),
             ),
@@ -575,24 +572,24 @@ class _MypageScreenState extends State<MypageScreen> {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    number,
-                    if (unit != null) ...[
-                      const SizedBox(width: 2),
-                      Text(
-                        unit,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: _kNavy,
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      number,
+                      if (unit != null) ...[
+                        const SizedBox(width: 2),
+                        Text(
+                          unit,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _kNavy,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
                 ),
                 Text(
                   label,
@@ -643,7 +640,7 @@ class _MypageScreenState extends State<MypageScreen> {
               'ポイント',
               '・毎日ログインすると $_kDailyPoints ポイント（1日1回）\n'
                   '・新しい人とトークすると、1人につき $_kTalkPoints ポイント\n\n'
-                  '$_kSeasonalThemePoints ポイントで、期間限定の着せ替えが手に入ります！',
+                  '$_kSeasonalThemePoints ポイントたまると、期間限定の着せ替え「夢かわ」が使えるようになります！',
             ),
           ),
           card(
@@ -1258,35 +1255,37 @@ class _WhiteCard extends StatelessWidget {
 }
 
 // ----------------------------------------------------------------------------
-// 限定バッジのアイコン（タップすると説明が出る）
+// 左上の「frendy」ロゴ（ホームの上のバーと同じ見た目）
 // ----------------------------------------------------------------------------
-class _BadgeIcon extends StatelessWidget {
-  const _BadgeIcon({required this.badge});
-
-  final String badge; // 'silver' または 'gold'
+class _FrendyLogo extends StatelessWidget {
+  const _FrendyLogo();
 
   @override
   Widget build(BuildContext context) {
-    final bool isGold = badge == 'gold';
-    final Color color = isGold ? _kGoldColor : _kSilverColor;
-    final String label = isGold ? '金バッジ' : '銀バッジ';
-    final String desc = isGold
-        ? '10人にメッセージを送って獲得した限定バッジです'
-        : '5人にメッセージを送って獲得した限定バッジです';
-
-    return Tooltip(
-      message: '$label：$desc',
-      triggerMode: TooltipTriggerMode.tap,
-      showDuration: const Duration(seconds: 3),
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.15),
-          shape: BoxShape.circle,
-          border: Border.all(color: color, width: 1.5),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'frendy',
+          style: TextStyle(
+            fontSize: 30,
+            height: 1.1,
+            fontWeight: FontWeight.w800,
+            fontStyle: FontStyle.italic,
+            letterSpacing: -0.5,
+            color: AppColors.point,
+          ),
         ),
-        child: Icon(Icons.military_tech_rounded, color: color, size: 20),
-      ),
+        const SizedBox(width: 4),
+        Transform.rotate(
+          angle: 0.2,
+          child: Icon(
+            Icons.favorite_border_rounded,
+            color: AppColors.point,
+            size: 22,
+          ),
+        ),
+      ],
     );
   }
 }

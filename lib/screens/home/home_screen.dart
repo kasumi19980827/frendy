@@ -68,8 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _noticesLoaded = false;
   bool _noticesSlow = false;
 
-  // 💡 限定バッジの進み具合を表示するため、自分のドキュメントを監視する（1件だけ）
-  //    人数（messagedPeersCount）とバッジ（badge）はサーバーが書き込む
+  // 💡 ポイント・無料体験の表示のため、自分のドキュメントを監視する（1件だけ）
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _myStream;
 
   // 招待コードは一度取得したら使い回す
@@ -141,94 +140,126 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: AppColors.appbarBg,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
-          title: const Text(
-            'ホーム',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
-          ),
-          centerTitle: true,
-          elevation: 0,
-        ),
-        body: Stack(
-          children: [
-        SingleChildScrollView(
-          controller: _scrollController,
-          // 💡 下はハリネズミと重ならないように、少し余白をあける
-          padding: const EdgeInsets.fromLTRB(16, 3, 16, 96),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          // 💡 左はしに frendy のロゴ（探す画面と同じ見た目）
+          centerTitle: false,
+          titleSpacing: 20,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              // --- お知らせ ---
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.campaign, color: AppColors.point),
-                      SizedBox(width: 8),
-                      Text(
-                        '運営からのお知らせ',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() => _isExpanded = !_isExpanded),
-                    child: Text(
-                      _isExpanded ? '閉じる' : 'もっと見る',
-                      style: TextStyle(
-                        color: AppColors.point,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
+              Text(
+                'frendy',
+                style: TextStyle(
+                  fontSize: 30,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  fontStyle: FontStyle.italic,
+                  letterSpacing: -0.5,
+                  color: AppColors.point,
+                ),
               ),
-              const SizedBox(height: 10),
-              _buildNoticesSection(),
-              const SizedBox(height: 5),
-
-              // --- ご意見フォーム ---
-              Row(
-                children: [
-                  Icon(Icons.rate_review, color: AppColors.point),
-                  SizedBox(width: 8),
-                  Text(
-                    '運営へのご意見・ご要望',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                ],
+              const SizedBox(width: 4),
+              Transform.rotate(
+                angle: 0.2,
+                child: Icon(
+                  Icons.favorite_border_rounded,
+                  color: AppColors.point,
+                  size: 22,
+                ),
               ),
-              const SizedBox(height: 10),
-              _buildOpinionForm(),
-              const SizedBox(height: 18),
-
-              // --- バナー ---
-              _buildWelcomeTrialBanner(),
-              _buildInviteBanner(),
-              const SizedBox(height: 12),
-              _buildStoreReviewBanner(),
-              const SizedBox(height: 10),
             ],
           ),
+          elevation: 0,
         ),
+        // 💡 上：お知らせなど（スクロールする）／ 下：ハリネズミ（画面の下に固定）
+        body: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 3, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // --- お知らせ ---
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.campaign, color: AppColors.point),
+                            SizedBox(width: 8),
+                            Text(
+                              '運営からのお知らせ',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _isExpanded = !_isExpanded),
+                          child: Text(
+                            _isExpanded ? '閉じる' : 'もっと見る',
+                            style: TextStyle(
+                              color: AppColors.point,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildNoticesSection(),
+                    const SizedBox(height: 5),
 
-            // --- 右下のハリネズミ（タップでポイントの説明）---
-            Positioned(
-              right: 12,
-              bottom: 12,
-              child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: _myStream,
-                builder: (context, snapshot) {
-                  final raw = snapshot.data?.data()?['points'];
-                  final int points = raw is num ? raw.toInt() : 0;
-                  return _HedgehogButton(
-                    points: points,
-                    onTap: () => _showPointsSheet(points),
-                  );
-                },
+                    // --- ご意見フォーム ---
+                    Row(
+                      children: [
+                        Icon(Icons.rate_review, color: AppColors.point),
+                        SizedBox(width: 8),
+                        Text(
+                          '運営へのご意見・ご要望',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildOpinionForm(),
+                    const SizedBox(height: 14),
+
+                    // --- バナー ---
+                    _buildWelcomeTrialBanner(),
+                    _buildInviteBanner(),
+                    const SizedBox(height: 12),
+                    _buildStoreReviewBanner(),
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            ),
+
+            // --- 画面の下に固定したハリネズミ（タップでポイントの説明）---
+            //     中身の上に重ならないように、スクロールする部分の下に置く
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 12, 4),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: _myStream,
+                  builder: (context, snapshot) {
+                    final raw = snapshot.data?.data()?['points'];
+                    final int points = raw is num ? raw.toInt() : 0;
+                    return _HedgehogButton(
+                      points: points,
+                      onTap: () => _showPointsSheet(points),
+                    );
+                  },
+                ),
               ),
             ),
           ],
@@ -598,7 +629,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: const EdgeInsets.only(bottom: 12),
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               // 💡 もようの背景が透けないように、白の上に色を重ねる
               color: Color.alphaBlend(
@@ -616,9 +647,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 const Icon(
                   Icons.celebration_rounded,
                   color: Color(0xFFFF9800),
-                  size: 36,
+                  size: 30,
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -627,7 +658,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         'ライトプラン無料体験中（あと$days日）',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
-                          fontSize: 15,
+                          fontSize: 14,
                           color: Colors.black87,
                         ),
                       ),
@@ -655,7 +686,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildInviteBannerBody(int? trialDaysLeft) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [AppColors.point.withValues(alpha: 0.8), AppColors.point],
@@ -666,8 +697,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.stars, color: Colors.white, size: 40),
-          const SizedBox(width: 16),
+          const Icon(Icons.stars, color: Colors.white, size: 30),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -677,7 +708,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
-                    fontSize: 15,
+                    fontSize: 14,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -699,6 +730,9 @@ class _HomeScreenState extends State<HomeScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.white,
               foregroundColor: AppColors.point,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
               ),
@@ -763,7 +797,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildStoreReviewBanner() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           // 💡 もようの背景が透けないように、白の上に色を重ねる
@@ -788,8 +822,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Row(
         children: [
-          Icon(Icons.favorite_rounded, color: AppColors.pink, size: 36),
-          const SizedBox(width: 16),
+          Icon(Icons.favorite_rounded, color: AppColors.pink, size: 30),
+          const SizedBox(width: 10),
           const Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -798,12 +832,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   'Frendyの感想を教えてね！',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 15,
+                    fontSize: 14,
                     color: Colors.black87,
                   ),
                 ),
                 Text(
-                  'レビューで応援いただけると、\n開発の励みになります！',
+                  'レビューで応援いただけると、開発の励みになります！',
                   style: TextStyle(
                     color: Colors.black54,
                     fontSize: 12,
@@ -822,7 +856,9 @@ class _HomeScreenState extends State<HomeScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: const Text(
               '書く',
@@ -1322,9 +1358,10 @@ class _HedgehogButtonState extends State<_HedgehogButton>
             // ぴょこぴょこ跳ねる＋少し左右に傾く
             final double hop = -(math.sin(t).abs()) * 6;
             final double tilt = math.sin(t) * 0.06;
-            return Column(
+            // 💡 吹き出しはハリネズミの左に置いて、高さを低くする（バナーのスペースを広くとる）
+            return Row(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // ポイントの吹き出し
                 Container(
@@ -1346,7 +1383,11 @@ class _HedgehogButtonState extends State<_HedgehogButton>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.stars_rounded, size: 14, color: AppColors.point),
+                      Icon(
+                        Icons.stars_rounded,
+                        size: 14,
+                        color: AppColors.point,
+                      ),
                       const SizedBox(width: 3),
                       Text(
                         '${widget.points}pt',
@@ -1359,7 +1400,7 @@ class _HedgehogButtonState extends State<_HedgehogButton>
                     ],
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(width: 4),
                 Transform.translate(
                   offset: Offset(0, hop),
                   child: Transform.rotate(angle: tilt, child: child),
@@ -1389,7 +1430,11 @@ class _HedgehogPainter extends CustomPainter {
     Offset p(double x, double y) => Offset(x * w, y * h);
     void oval(double cx, double cy, double rx, double ry, Color color) {
       canvas.drawOval(
-        Rect.fromCenter(center: p(cx, cy), width: rx * 2 * w, height: ry * 2 * h),
+        Rect.fromCenter(
+          center: p(cx, cy),
+          width: rx * 2 * w,
+          height: ry * 2 * h,
+        ),
         Paint()..color = color,
       );
     }
@@ -1555,11 +1600,21 @@ class _PointsSheet extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Text(
               remaining == 0
-                  ? '🎉 期間限定の着せ替えと交換できます！'
-                  : '期間限定の着せ替えまで あと${remaining}pt',
+                  ? '🎉 期間限定の着せ替え「夢かわ」が使えます！'
+                  : '期間限定の着せ替え「夢かわ」まで あと${remaining}pt',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
             ),
           ),
+          if (remaining == 0) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'マイページの「着せ替え」から選べます',
+                style: TextStyle(fontSize: 11.5, color: Colors.grey[600]),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
@@ -1594,14 +1649,18 @@ class _PointsSheet extends StatelessWidget {
           const SizedBox(height: 6),
           _ruleRow(
             Icons.palette_outlined,
-            '期間限定の着せ替えと交換',
+            '期間限定の着せ替え「夢かわ」が使える',
             '${_kSeasonalThemePoints}pt',
           ),
           const SizedBox(height: 4),
           Text(
             '※ 同じ相手と何回トークしても、もらえるのは1回（1人）分です。\n'
             '※ ログインのポイントは、1日1回までです。',
-            style: TextStyle(fontSize: 11, color: Colors.grey[600], height: 1.6),
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.grey[600],
+              height: 1.6,
+            ),
           ),
           const SizedBox(height: 20),
           SizedBox(

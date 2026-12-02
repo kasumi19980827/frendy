@@ -57,7 +57,7 @@ class _Plan {
 }
 
 // 💡 料金プラン（2026年11月26日改定：スタンダードを廃止、プレミアムを480円に）
-//    サーバー側の判定（index.ts の TALK_LIMITS と LOCKED_PLANS）、
+//    サーバー側の判定（index.ts の TALK_LIMITS・LOCKED_PLANS・BESTIE_PHOTO_LIMITS）、
 //    特商法表記・Frendyの説明・ヘルプと必ずそろえること
 final List<_Plan> _plans = [
   _Plan(
@@ -65,7 +65,10 @@ final List<_Plan> _plans = [
     name: 'フリー',
     price: 0,
     color: Colors.grey,
-    features: [_Feature('メッセージ最大5人／月', '最大5人の気になる相手と会話を始めることができます。')],
+    features: [
+      _Feature('メッセージ最大5人／月', '最大5人の気になる相手と会話を始めることができます。'),
+      _Feature('仲良しノートの写真 1日1枚', '仲良しの人との「ふたりのノート」に、1日1枚まで写真をのせられます。'),
+    ],
   ),
   _Plan(
     id: 'light',
@@ -74,6 +77,7 @@ final List<_Plan> _plans = [
     color: Color(0xFFFF9800),
     features: [
       _Feature('メッセージ最大15人／月', '最大15人の気になる相手と会話を始めることができます。'),
+      _Feature('仲良しノートの写真 1日3枚', '仲良しの人との「ふたりのノート」に、1日3枚まで写真をのせられます。'),
       _Feature('足跡の表示', 'あなたのプロフィールを見た人がわかります。'),
       _Feature('いいねされた人を見れる', 'あなたにいいねしたお相手を確認できます。'),
     ],
@@ -86,6 +90,7 @@ final List<_Plan> _plans = [
     isPopular: true,
     features: [
       _Feature('メッセージ無制限', '人数の上限なく、気になる相手と会話を始められます。'),
+      _Feature('仲良しノートの写真 1日5枚', '仲良しの人との「ふたりのノート」に、1日5枚まで写真をのせられます。'),
       _Feature('足跡の表示', 'あなたのプロフィールを見た人がわかります。'),
       _Feature('いいねされた人を見れる', 'あなたにいいねしたお相手を確認できます。'),
       _Feature('プロフィール優先表示', '「探す」の検索結果で、あなたのプロフィールが上位に表示されます。'),

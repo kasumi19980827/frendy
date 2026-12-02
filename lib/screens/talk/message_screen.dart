@@ -401,10 +401,11 @@ class _MessageScreenState extends State<MessageScreen> {
       padding: const EdgeInsets.fromLTRB(24, 14, 12, 6),
       child: Row(
         children: [
+          // 💡 ロゴの大きさは、ホームと同じ（文字30・ハート22）
           Text(
             'frendy',
             style: TextStyle(
-              fontSize: 36,
+              fontSize: 30,
               height: 1.1,
               fontWeight: FontWeight.w800,
               fontStyle: FontStyle.italic,
@@ -412,13 +413,13 @@ class _MessageScreenState extends State<MessageScreen> {
               color: AppColors.point,
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           Transform.rotate(
             angle: 0.2,
             child: Icon(
               Icons.favorite_border_rounded,
               color: AppColors.point,
-              size: 26,
+              size: 22,
             ),
           ),
           const Spacer(),
@@ -656,7 +657,8 @@ class _MessageScreenState extends State<MessageScreen> {
             final visible = rooms.where((r) {
               final peer = _peers[r.peerId];
               if (peer == null) return false;
-              if (_filter == 'like' && !(_likedIds?.contains(r.peerId) ?? false)) {
+              if (_filter == 'like' &&
+                  !(_likedIds?.contains(r.peerId) ?? false)) {
                 return false;
               }
               if (_filter == 'request' && !r.canSendRequest) return false;
@@ -790,43 +792,69 @@ class _MessageScreenState extends State<MessageScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 名前 ＋ 時刻 ＋ メニュー
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                peer.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: _kNavy,
+                        // 名前 ＋ 友達申請 ＋ 時刻 ＋ メニュー
+                        // 💡 行の高さを固定して、ボタンがある行とない行で高さがズレないようにする
+                        SizedBox(
+                          height: 28,
+                          child: Row(
+                            children: [
+                              // 💡 「名前＋友達申請ボタン」をひとまとまりにして、残りの幅を全部使う
+                              //    名前は必要な分だけ幅を取り、長いときだけ「…」で省略する
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        peer.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: _kNavy,
+                                        ),
+                                      ),
+                                    ),
+                                    // 💡 友達申請ボタンは、名前のすぐ右に置く
+                                    //    お互いが4通以上送ったときだけ表示（条件はサーバー側でも再確認する）
+                                    if (room.canSendRequest)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 6),
+                                        child: _FriendRequestButton(
+                                          key: ValueKey('req_${room.peerId}'),
+                                          myId: _myId,
+                                          myName: _myName,
+                                          peerId: room.peerId,
+                                          peerName: peer.name,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                            ),
-                            Text(
-                              _formatTime(room.lastTime),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: _kSubText,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 30,
-                              height: 24,
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                iconSize: 18,
-                                tooltip: 'メニュー',
-                                icon: const Icon(
-                                  Icons.more_vert_rounded,
+                              const SizedBox(width: 6),
+                              Text(
+                                _formatTime(room.lastTime),
+                                style: const TextStyle(
+                                  fontSize: 12,
                                   color: _kSubText,
                                 ),
-                                onPressed: () => _showActionSheet(room, peer),
                               ),
-                            ),
-                          ],
+                              SizedBox(
+                                width: 30,
+                                height: 24,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  iconSize: 18,
+                                  tooltip: 'メニュー',
+                                  icon: const Icon(
+                                    Icons.more_vert_rounded,
+                                    color: _kSubText,
+                                  ),
+                                  onPressed: () => _showActionSheet(room, peer),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 2),
                         // 最新のメッセージ ＋ 未読の数
@@ -845,7 +873,10 @@ class _MessageScreenState extends State<MessageScreen> {
                             ),
                             if (room.unreadCount > 0)
                               Container(
-                                margin: const EdgeInsets.only(left: 8, right: 6),
+                                margin: const EdgeInsets.only(
+                                  left: 8,
+                                  right: 6,
+                                ),
                                 constraints: const BoxConstraints(
                                   minWidth: 20,
                                   minHeight: 20,
@@ -871,18 +902,6 @@ class _MessageScreenState extends State<MessageScreen> {
                               ),
                           ],
                         ),
-                        // 💡 お互いが4通以上送ったときだけ表示（条件はサーバー側でも再確認する）
-                        if (room.canSendRequest)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: _FriendRequestButton(
-                              key: ValueKey('req_${room.peerId}'),
-                              myId: _myId,
-                              myName: _myName,
-                              peerId: room.peerId,
-                              peerName: peer.name,
-                            ),
-                          ),
                       ],
                     ),
                   ),
@@ -905,7 +924,8 @@ class _MessageScreenState extends State<MessageScreen> {
     final diff = today.difference(day).inDays;
     if (diff == 0) return '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
     if (diff == 1) return '昨日';
-    if (diff < 7) return '${const ['月', '火', '水', '木', '金', '土', '日'][d.weekday - 1]}曜日';
+    if (diff < 7)
+      return '${const ['月', '火', '水', '木', '金', '土', '日'][d.weekday - 1]}曜日';
     if (d.year == now.year) return '${d.month}/${d.day}';
     return '${d.year}/${d.month}/${d.day}';
   }
@@ -1184,10 +1204,10 @@ class _FriendRequestButtonState extends State<_FriendRequestButton> {
 
   Widget _label(String text) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: Colors.grey[100],
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         text,
@@ -1235,11 +1255,11 @@ class _FriendRequestButtonState extends State<_FriendRequestButton> {
                         : AppColors.bg,
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: Colors.grey[300],
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(50, 30),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    // 💡 名前の行に入るように、高さを低めにする
+                    minimumSize: const Size(0, 26),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: const StadiumBorder(),
                     elevation: 0,
                   ),
                   child: _sending
@@ -1254,7 +1274,7 @@ class _FriendRequestButtonState extends State<_FriendRequestButton> {
                       : const Text(
                           '友達申請',
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 11,
                             fontWeight: FontWeight.bold,
                           ),
                         ),

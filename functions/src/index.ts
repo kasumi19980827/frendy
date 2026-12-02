@@ -1,6 +1,6 @@
 // functions/src/index.ts
 // 他人のデータを書き換える操作と、課金プランで制限する読み取りはすべてここで行う。
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import {
@@ -215,26 +215,15 @@ export const sendFriendRequest = onCall(OPTS, async (req) => {
 const LAST_MESSAGE_PREVIEW_LENGTH = 100;
 
 // ---------------------------------------------------------------------------
-// 限定バッジ：メッセージを送った「人数」に応じてプレゼント
-//   5人 → 銀バッジ（silver）／10人 → 金バッジ（gold）
-// 💡 人数・バッジはサーバーだけが書き込む（ルールでアプリからの書き換えを禁止）。
-//    users/{uid}/messaged_peers/{相手} に「送ったことがある印」を1件だけ作り、
+// メッセージを送った「人数」を数える（ポイント用）
+// 💡 users/{uid}/messaged_peers/{相手} に「送ったことがある印」を1件だけ作り、
 //    印が新しくできたときだけ人数を +1 する（トリガーが2回動いても二重に数えない）
+// ※ 以前あった銀バッジ・金バッジの制度はなくした（すでに付いているバッジは表示しない）
 // ---------------------------------------------------------------------------
-const BADGE_RULES: { badge: "silver" | "gold"; peers: number }[] = [
-  { badge: "gold", peers: 10 },
-  { badge: "silver", peers: 5 },
-];
-const BADGE_RANK: Record<string, number> = { silver: 1, gold: 2 };
-
 // 💡 ポイント：新しい人に初めてメッセージを送ったら、1人につき +5pt
 //    （バッジの人数と同じ「印」を使うので、同じ相手で二重にもらえない）
 const TALK_POINTS = 5;
 
-function badgeFor(count: number): "silver" | "gold" | null {
-  for (const rule of BADGE_RULES) if (count >= rule.peers) return rule.badge;
-  return null;
-}
 
 // ---------------------------------------------------------------------------
 // 友達作り専用のための見張り（モデレーション）
@@ -479,7 +468,7 @@ export const onMessageCreated = onDocumentCreated(
       ]);
       if (!room.exists) return; // 退会などでルームが消えている
 
-      // --- 限定バッジ：この相手に初めてメッセージを送ったときだけ人数を数える ---
+      // --- この相手に初めてメッセージを送ったときだけ、人数とポイントを数える ---
       if (!marker.exists && sender.exists) {
         const prev = sender.get("messagedPeersCount");
         const count = (typeof prev === "number" ? prev : 0) + 1;
@@ -488,13 +477,6 @@ export const onMessageCreated = onDocumentCreated(
           points: FieldValue.increment(TALK_POINTS), // 新しい人とトーク：+5pt
         };
 
-        const newBadge = badgeFor(count);
-        const currentBadge = sender.get("badge");
-        const currentRank = typeof currentBadge === "string" ? BADGE_RANK[currentBadge] ?? 0 : 0;
-        if (newBadge && BADGE_RANK[newBadge] > currentRank) {
-          userUpdate.badge = newBadge;
-          userUpdate.badgeAwardedAt = FieldValue.serverTimestamp();
-        }
 
         // peerId は、相手が退会したときに印を探して消すために入れておく
         tx.set(markerDoc, { peerId, createdAt: FieldValue.serverTimestamp() });
@@ -1040,11 +1022,54 @@ export const deleteAccount = onCall(
       await writer.flush();
     });
 
+    // 6-2. 仲良しの通知の記録（自分が送った・自分に送られた）を消す
+    for (const field of ["uid", "peerId"]) {
+      await safeStep(`仲良しの通知 ${field}`, uid, async () => {
+        for (let round = 0; round < 100; round++) {
+          const snap = await db
+            .collection("bestie_notices")
+            .where(field, "==", uid)
+            .select()
+            .limit(BATCH_LIMIT)
+            .get();
+          if (snap.empty) break;
+          for (const doc of snap.docs) writer.delete(doc.ref);
+          await writer.flush();
+        }
+      });
+    }
+
     await writer.close();
 
     // 7. 画像（プロフィール写真・本人確認書類）を消す
     const bucket = getStorage().bucket(STORAGE_BUCKET);
-    for (const prefix of [`user_images/${uid}/`, `user_verifications/${uid}/`]) {
+    // 7-2. ふたりのノート：自分が入っているノートの記録と、相手の写真も消す
+    await safeStep("ふたりのノート", uid, async () => {
+      const notes = await db
+        .collection("bestie_notes")
+        .where("members", "array-contains", uid)
+        .limit(500)
+        .get();
+      for (const doc of notes.docs) {
+        const members = doc.get("members");
+        if (Array.isArray(members)) {
+          for (const m of members) {
+            if (typeof m === "string" && m !== uid && UID_RE.test(m)) {
+              await bucket
+                .deleteFiles({ prefix: `bestie_photos/${m}/${doc.id}/`, force: true })
+                .catch(() => undefined);
+            }
+          }
+        }
+        await db.recursiveDelete(doc.ref);
+      }
+    });
+
+    for (const prefix of [
+      `user_images/${uid}/`,
+      `user_verifications/${uid}/`,
+      `bestie_photos/${uid}/`,
+    ]) {
       await safeStep(`Storage ${prefix}`, uid, async () => {
         await bucket.deleteFiles({ prefix, force: true });
       });
@@ -1631,3 +1656,414 @@ export const recordDailyLogin = onCall(OPTS, async (req) => {
     return { streak, points: pointsNow + DAILY_LOGIN_POINTS, added: DAILY_LOGIN_POINTS };
   });
 });
+
+// ============================================================================
+// 仲良しに登録したら、相手のトークに自動でメッセージを送る
+//
+//  ・アプリは users/{自分}/private/besties の ids に、仲良しの友達のIDを保存する
+//  ・新しく追加された人にだけ、自分の名前でトークにメッセージを送る
+//    メッセージには「承認する」「拒否する」のボタンが付く（type: bestie_request）
+//    承認すると respondBestieRequest で、相手の仲良しにも自分が入る
+//  ・同じ相手には1回だけ（外して登録し直しても、2回目は送らない）
+//    → 送ったかどうかは bestie_notices/{自分_相手} に記録する（アプリからは見えない）
+//  ・送るのは、友達で、トークルームがあって、ブロックされていないときだけ
+//  ・自分が年齢確認済みで、利用停止中でないときだけ（ふつうのメッセージと同じ条件）
+// ============================================================================
+const BESTIE_MAX = 18; // 3×3 を 2ページ
+const BESTIE_MESSAGE =
+  "あなたを「仲良し」に登録しました💕\nわたしも仲良しに登録してくれる？";
+
+export const onBestiesWritten = onDocumentWritten(
+  "users/{uid}/private/besties",
+  async (event) => {
+    const uid = event.params.uid;
+    if (!UID_RE.test(uid)) return;
+
+    const idsOf = (snap: DocumentSnapshot | undefined): string[] => {
+      if (!snap?.exists) return [];
+      const raw = snap.get("ids");
+      return Array.isArray(raw)
+        ? raw.filter((v): v is string => typeof v === "string" && UID_RE.test(v))
+        : [];
+    };
+    const before = new Set(idsOf(event.data?.before));
+    const added = idsOf(event.data?.after)
+      .filter((id) => !before.has(id) && id !== uid)
+      .slice(0, BESTIE_MAX);
+    if (added.length === 0) return;
+
+    const me = await userRef(uid).get();
+    if (!me.exists || me.get("ageVerified") !== "verified" || me.get("isBanned") === true) {
+      return;
+    }
+
+    for (const peerId of added) {
+      try {
+        const noticeRef = db.collection("bestie_notices").doc(`${uid}_${peerId}`);
+        const room = roomRef(uid, peerId);
+        await db.runTransaction(async (tx) => {
+          const [notice, friend, roomSnap, myBlock, peerBlock] = await tx.getAll(
+            noticeRef,
+            sub(uid, "friends", peerId),
+            room,
+            sub(uid, "blocks", peerId),
+            sub(peerId, "blocks", uid),
+          );
+          if (notice.exists) return; // この相手には送ったことがある
+          if (!friend.exists || !roomSnap.exists) return;
+          if (myBlock.exists || peerBlock.exists) return;
+          const blockedBy = roomSnap.get("blockedBy");
+          if (Array.isArray(blockedBy) && blockedBy.length > 0) return;
+
+          // 💡 ふつうのメッセージと同じ形で送る
+          //    （トーク一覧の最新メッセージ・未読数は onMessageCreated が更新する）
+          tx.create(room.collection("messages").doc(), {
+            text: BESTIE_MESSAGE,
+            senderId: uid,
+            createdAt: FieldValue.serverTimestamp(),
+            readBy: [uid],
+            // 💡 アプリはこの2つを見て「承認する」「拒否する」のボタンを出す
+            type: "bestie_request",
+            requestStatus: "pending",
+          });
+          tx.create(noticeRef, { uid, peerId, createdAt: FieldValue.serverTimestamp() });
+        });
+      } catch (e) {
+        logger.error("仲良しの通知に失敗", { uid, peerId, error: String(e) });
+      }
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// 仲良しのお願いに返事をする（承認する／拒否する）
+//  ・返事ができるのは、メッセージを受け取った人だけ
+//  ・承認すると、受け取った人の仲良しリストに、送った人を追加する
+//    （送った人のリストには、送ったときにもう入っている）
+//  ・承認で自分のリストが変わっても、相手にお願いを送り返さないように、
+//    先に「送ったことがある」記録（bestie_notices）を作っておく
+// ---------------------------------------------------------------------------
+export const respondBestieRequest = onCall(OPTS, async (req) => {
+  const uid = authUid(req);
+  const data = (req.data ?? {}) as Record<string, unknown>;
+  const roomId = data.roomId;
+  const messageId = data.messageId;
+  const accept = data.accept === true;
+  if (
+    typeof roomId !== "string" || roomId.length > 300 || roomId.includes("/") ||
+    typeof messageId !== "string" || messageId.length > 300 || messageId.includes("/")
+  ) {
+    throw new HttpsError("invalid-argument", "不正な指定です");
+  }
+  const members = roomId.split("_");
+  if (members.length !== 2 || !members.includes(uid)) {
+    throw new HttpsError("permission-denied", "このトークは操作できません");
+  }
+
+  const msgRef = db.collection("chat_rooms").doc(roomId).collection("messages").doc(messageId);
+  const myBestiesRef = userRef(uid).collection("private").doc("besties");
+
+  const result = await db.runTransaction(async (tx) => {
+    const msg = await tx.get(msgRef);
+    if (!msg.exists || msg.get("type") !== "bestie_request") {
+      throw new HttpsError("not-found", "このお願いは見つかりません");
+    }
+    const senderId = msg.get("senderId");
+    if (typeof senderId !== "string" || senderId === uid || !members.includes(senderId)) {
+      throw new HttpsError("permission-denied", "このお願いには返事できません");
+    }
+    if (msg.get("requestStatus") !== "pending") return "done" as const;
+
+    if (!accept) {
+      tx.update(msgRef, { requestStatus: "rejected", respondedAt: FieldValue.serverTimestamp() });
+      return "rejected" as const;
+    }
+
+    const [mine, friend, myBlock, peerBlock] = await tx.getAll(
+      myBestiesRef,
+      sub(uid, "friends", senderId),
+      sub(uid, "blocks", senderId),
+      sub(senderId, "blocks", uid),
+    );
+    if (!friend.exists || myBlock.exists || peerBlock.exists) {
+      throw new HttpsError("failed-precondition", "このユーザーとは仲良しになれません");
+    }
+    const raw = mine.exists ? mine.get("ids") : [];
+    const ids: string[] = Array.isArray(raw)
+      ? raw.filter((v): v is string => typeof v === "string")
+      : [];
+    if (!ids.includes(senderId)) {
+      if (ids.length >= BESTIE_MAX) {
+        throw new HttpsError(
+          "failed-precondition",
+          `仲良しは${BESTIE_MAX}人までです。だれかを外してから承認してね`,
+        );
+      }
+      ids.push(senderId);
+      // 💡 お願いを送り返さないための記録（onBestiesWritten が見る）
+      tx.set(db.collection("bestie_notices").doc(`${uid}_${senderId}`), {
+        uid,
+        peerId: senderId,
+        createdAt: FieldValue.serverTimestamp(),
+        reason: "accepted",
+      });
+      tx.set(myBestiesRef, { ids, updatedAt: FieldValue.serverTimestamp() });
+    }
+    tx.update(msgRef, { requestStatus: "accepted", respondedAt: FieldValue.serverTimestamp() });
+    return "accepted" as const;
+  });
+
+  return { status: result };
+});
+
+// ---------------------------------------------------------------------------
+// ふたりのノート：今日の写真を登録する
+//  ・アプリが先に Storage の bestie_photos/{自分}/{ふたりのID}/ に写真を上げてから呼ぶ
+//  ・1日にのせられる枚数：フリー 1枚 ／ ライト 3枚 ／ プレミアム 5枚
+//    （上限を超えたら、上げた写真を消してエラーを返す）
+//  ・相手が自分の仲良しリストに入っていて、友達で、ブロックしていないときだけ
+//  ・日付は日本時間の「今日」。写真は photos.{自分} のリストに足していく
+//  ・その日はじめて写真をのせたときは、相手のトークにお知らせを送る
+//    （type: bestie_photo。アプリは「ノートを見る」ボタンを出す。のせ直しでは送らない）
+// ---------------------------------------------------------------------------
+const BESTIE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+// 💡 1日にのせられる枚数（アプリの _dailyLimitOf とそろえる）
+const BESTIE_PHOTO_LIMITS: Record<string, number> = {
+  free: 1,
+  light: 3,
+  standard: 5,
+  premium: 5,
+};
+const BESTIE_PHOTO_MESSAGE = "📷 ふたりのノートに、きょうの写真をのせたよ！";
+
+export const setBestiePhoto = onCall(OPTS, async (req) => {
+  const uid = authUid(req);
+  const peerId = peerIdOf(req, uid);
+  const path = (req.data as Record<string, unknown> | null)?.path;
+  const pairId = [uid, peerId].sort().join("_");
+  const prefix = `bestie_photos/${uid}/${pairId}/`;
+  if (
+    typeof path !== "string" || !path.startsWith(prefix) ||
+    path.includes("..") || path.length > 300 ||
+    path.slice(prefix.length).includes("/")
+  ) {
+    throw new HttpsError("invalid-argument", "不正な写真の場所です");
+  }
+
+  const [me, friend, myBlock, peerBlock, besties] = await db.getAll(
+    userRef(uid),
+    sub(uid, "friends", peerId),
+    sub(uid, "blocks", peerId),
+    sub(peerId, "blocks", uid),
+    userRef(uid).collection("private").doc("besties"),
+  );
+  const plan = effectivePlan(me);
+  const limit = BESTIE_PHOTO_LIMITS[plan] ?? 1;
+  if (me.get("isBanned") === true) {
+    throw new HttpsError("permission-denied", "現在、アカウントの利用が制限されています");
+  }
+  const ids = besties.exists ? besties.get("ids") : [];
+  if (!friend.exists || myBlock.exists || peerBlock.exists ||
+      !Array.isArray(ids) || !ids.includes(peerId)) {
+    throw new HttpsError("failed-precondition", "この人のノートには写真をのせられません");
+  }
+
+  // 写真が本当にあるか・画像か・大きすぎないか
+  const file = getStorage().bucket(STORAGE_BUCKET).file(path);
+  const [exists] = await file.exists();
+  if (!exists) throw new HttpsError("not-found", "写真が見つかりません。もう一度お試しください");
+  const [meta] = await file.getMetadata();
+  const size = Number(meta.size ?? 0);
+  if (size <= 0 || size > BESTIE_PHOTO_MAX_BYTES ||
+      !String(meta.contentType ?? "").startsWith("image/")) {
+    await file.delete().catch(() => undefined);
+    throw new HttpsError("invalid-argument", "画像の形式または大きさが正しくありません");
+  }
+
+  // 💡 表示用のURL（ダウンロード用の合言葉つき）を作っておく。
+  //    アプリはこのURLで写真を表示する（Storage のルールに左右されずに表示できる）
+  const custom = (meta.metadata ?? {}) as Record<string, unknown>;
+  let token = typeof custom.firebaseStorageDownloadTokens === "string"
+    ? custom.firebaseStorageDownloadTokens.split(",")[0]
+    : "";
+  if (!token) {
+    token = randomUUID();
+    await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: token } });
+  }
+  const url = `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/` +
+    `${encodeURIComponent(path)}?alt=media&token=${token}`;
+
+  const date = jstDateString(0);
+  const noteRef = db.collection("bestie_notes").doc(pairId);
+  const dayRef = noteRef.collection("days").doc(date);
+
+  const room = roomRef(uid, peerId);
+  const canMessage = me.get("ageVerified") === "verified";
+
+  // 💡 写真のリスト（以前の「1枚だけ」の形にも対応する）
+  const listOf = (raw: unknown): Array<Record<string, unknown>> => {
+    const arr = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : [];
+    return arr.filter(
+      (p): p is Record<string, unknown> =>
+        !!p && typeof p === "object" && typeof (p as Record<string, unknown>).path === "string",
+    );
+  };
+
+  let count = 0;
+  try {
+    count = await db.runTransaction(async (tx) => {
+      const [day, roomSnap] = await tx.getAll(dayRef, room);
+      const current = listOf(day.exists ? day.get(`photos.${uid}`) : null);
+      if (current.some((p) => p.path === path)) return current.length; // 二重に呼ばれた
+      if (current.length >= limit) {
+        throw new HttpsError(
+          "resource-exhausted",
+          plan === "free"
+            ? "フリープランでのせられるのは1日1枚までです（ライトプランは3枚、プレミアムは5枚）"
+            : `きょうのせられるのは${limit}枚までです`,
+        );
+      }
+
+      // 💡 その日はじめてのせたときだけ、相手のトークにお知らせを送る
+      //    （写真を消してのせ直したときは、もう送らない）
+      const blockedBy = roomSnap.exists ? roomSnap.get("blockedBy") : null;
+      const notified = day.exists && day.get(`notified.${uid}`) === true;
+      if (current.length === 0 && !notified && canMessage && roomSnap.exists &&
+          !(Array.isArray(blockedBy) && blockedBy.length > 0)) {
+        tx.create(room.collection("messages").doc(), {
+          text: BESTIE_PHOTO_MESSAGE,
+          senderId: uid,
+          createdAt: FieldValue.serverTimestamp(),
+          readBy: [uid],
+          type: "bestie_photo",
+          date,
+        });
+      }
+
+      tx.set(noteRef, {
+        members: [uid, peerId].sort(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      // 💡 リストの中には serverTimestamp を入れられないので、今の時刻を入れる
+      const next = [...current, { path, url, uploadedAt: Timestamp.now() }];
+      tx.set(dayRef, {
+        date,
+        photos: { [uid]: next },
+        notified: { [uid]: true },
+      }, { merge: true });
+      return next.length;
+    });
+  } catch (e) {
+    // 登録できなかった写真は、Storage に残さない
+    await getStorage().bucket(STORAGE_BUCKET).file(path).delete().catch(() => undefined);
+    throw e;
+  }
+
+  return { date, count, limit };
+});
+
+// ----------------------------------------------------------------------------
+// ふたりのノート：自分がのせた写真を消す
+//  ・消せるのは自分の写真だけ（1週間以内のページ）
+//  ・きょうの写真を消すと、その分またのせられる
+//  ・仲良しを外したあとでも、自分の写真は消せる
+// ----------------------------------------------------------------------------
+export const deleteBestiePhoto = onCall(OPTS, async (req) => {
+  const uid = authUid(req);
+  const peerId = peerIdOf(req, uid);
+  const data = (req.data as Record<string, unknown> | null) ?? {};
+  const path = data.path;
+  const date = data.date;
+  const pairId = [uid, peerId].sort().join("_");
+  const prefix = `bestie_photos/${uid}/${pairId}/`;
+  if (
+    typeof path !== "string" || !path.startsWith(prefix) ||
+    path.includes("..") || path.length > 300 ||
+    path.slice(prefix.length).includes("/")
+  ) {
+    throw new HttpsError("invalid-argument", "不正な写真の場所です");
+  }
+  // 日付は「きょう〜6日前」のどれか
+  const allowedDates = Array.from({ length: 7 }, (_, i) => jstDateString(-i));
+  if (typeof date !== "string" || !allowedDates.includes(date)) {
+    throw new HttpsError("invalid-argument", "この日の写真は消せません");
+  }
+
+  const dayRef = db.collection("bestie_notes").doc(pairId)
+    .collection("days").doc(date);
+
+  const removed = await db.runTransaction(async (tx) => {
+    const day = await tx.get(dayRef);
+    if (!day.exists) return false;
+    const raw = day.get(`photos.${uid}`);
+    const current = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : [];
+    const next = current.filter(
+      (p) => !(p && typeof p === "object" && (p as Record<string, unknown>).path === path),
+    );
+    if (next.length === current.length) return false; // もう消えている
+    tx.update(dayRef, { [`photos.${uid}`]: next });
+    return true;
+  });
+
+  // 写真のファイルも消す（ノートから消えていれば、ファイルが残っていても見られない）
+  await getStorage().bucket(STORAGE_BUCKET).file(path).delete()
+    .catch((e) => logger.warn("ノート写真のファイル削除に失敗", { path, e: String(e) }));
+
+  return { removed };
+});
+
+// ----------------------------------------------------------------------------
+// ふたりのノート：1週間より前の写真を自動で消す（毎日 4:30 に実行）
+//  ・アプリで見られるのは「きょう〜6日前」の7日分だけ
+//  ・それより前の日のページ（記録）と、そのページの写真のファイルを消す
+// ----------------------------------------------------------------------------
+const BESTIE_KEEP_DAYS = 7;
+
+export const cleanupBestiePhotos = onSchedule(
+  { schedule: "30 4 * * *", timeZone: "Asia/Tokyo", timeoutSeconds: 540 },
+  async () => {
+    const bucket = getStorage().bucket(STORAGE_BUCKET);
+    // 💡 この日付より前のページを消す（日付は "2026-12-02" の形なので、文字の大小で比べられる）
+    const oldest = jstDateString(-(BESTIE_KEEP_DAYS - 1));
+    let last: QueryDocumentSnapshot | undefined;
+    let removedDays = 0;
+    let removedFiles = 0;
+
+    for (let page = 0; page < 100; page++) {
+      let q = db.collection("bestie_notes").orderBy(FieldPath.documentId()).limit(200);
+      if (last) q = q.startAfter(last);
+      const notes = await q.get();
+      if (notes.empty) break;
+
+      for (const note of notes.docs) {
+        const oldDays = await note.ref.collection("days")
+          .where(FieldPath.documentId(), "<", oldest)
+          .limit(100)
+          .get();
+        for (const day of oldDays.docs) {
+          const photos = day.get("photos");
+          if (photos && typeof photos === "object") {
+            for (const list of Object.values(photos as Record<string, unknown>)) {
+              const arr = Array.isArray(list) ? list : list && typeof list === "object" ? [list] : [];
+              for (const p of arr) {
+                const path = p && typeof p === "object" ? (p as Record<string, unknown>).path : null;
+                if (typeof path === "string" && path.startsWith("bestie_photos/")) {
+                  await bucket.file(path).delete()
+                    .then(() => { removedFiles++; })
+                    .catch(() => undefined); // もう無いときは何もしない
+                }
+              }
+            }
+          }
+          await day.ref.delete();
+          removedDays++;
+        }
+      }
+
+      last = notes.docs[notes.docs.length - 1];
+      if (notes.size < 200) break;
+    }
+
+    logger.info("ふたりのノートの古い写真を削除", { oldest, removedDays, removedFiles });
+  },
+);

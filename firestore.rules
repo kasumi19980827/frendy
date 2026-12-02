@@ -3,8 +3,8 @@ rules_version = '2';
 // ============================================================================
 // 移行期間用のルール
 //
-// 新しい方式の画面（友達・トーク一覧・ホーム）と、まだ古い方式の画面
-// （トーク画面・プロフィール詳細など）の両方が動くようにしている。
+// 新しい方式の画面（友達・トーク一覧・トーク・検索・ホーム・プロフィール詳細など）と、
+// まだ見直していない古い方式の画面の両方が動くようにしている。
 // 「⚠️ 移行用」と書いた部分は、全画面の移行とデータ移行が終わったら削除する。
 // ============================================================================
 service cloud.firestore {
@@ -35,7 +35,14 @@ service cloud.firestore {
     // クライアントから絶対に書き換えさせないフィールド
     // （plan は購入レシートをサーバーで検証してから書き込むこと）
     function serverOnlyFields() {
-      return ['plan', 'planExpiresAt', 'role', 'isAdmin', 'isBanned'];
+      return ['plan', 'planExpiresAt', 'role', 'isAdmin', 'isBanned',
+              'ageVerified', 'verificationSubmittedAt', 'verificationRejectionReason',
+              'verificationImageUrl', 'ageVerifiedReviewUrl',
+              'messagedPeersCount', 'badge', 'badgeAwardedAt',
+              'planSource', 'planBeforeTrial', 'planSourceBeforeTrial', 'trialGrantedAt',
+              'welcomeTrialGranted',
+              // 連続ログイン・ポイント（Cloud Functions だけが書き込む）
+              'loginStreak', 'bestLoginStreak', 'lastLoginDate', 'points'];
     }
 
     // ⚠️ 移行用：他人のドキュメントの配列に対して
@@ -52,6 +59,89 @@ service cloud.firestore {
       return signedIn() && request.auth.uid in roomId.split('_');
     }
 
+    // 年齢確認が承認済みか
+    function isAgeVerified() {
+      return get(userPath(request.auth.uid)).data.get('ageVerified', '') == 'verified';
+    }
+
+    // 利用停止中か（運営が users.isBanned を true にしたユーザー）
+    function isBanned() {
+      return get(userPath(request.auth.uid)).data.get('isBanned', false) == true;
+    }
+
+    // ---------------- 友達作り専用：恋愛・出会い目的の言葉 ----------------
+    // ※ lib/constants/ng_words.dart、Cloud Functions（index.ts）の一覧と合わせること
+    // メッセージで止める言葉（普段の会話で使う言葉は入れない）
+    function ngMessage() {
+      return '(?s).*(恋人募集|恋人探し|彼氏募集|彼女募集|彼氏探し|彼女探し|交際希望|交際相手募集|結婚相手募集|出会い目的|出会い系|セフレ|せふれ|ワンナイト|パパ活|ぱぱ活|ママ活|まま活|援助交際|援交|大人の関係|体の関係|身体の関係|ホ別).*';
+    }
+    // プロフィールで止める言葉（メッセージより厳しめ）
+    function ngProfile() {
+      return '(?s).*(恋人募集|恋人探し|彼氏募集|彼女募集|彼氏探し|彼女探し|交際希望|交際相手募集|結婚相手募集|出会い目的|出会い系|セフレ|せふれ|ワンナイト|パパ活|ぱぱ活|ママ活|まま活|援助交際|援交|大人の関係|体の関係|身体の関係|ホ別|恋人候補|彼氏候補|彼女候補|恋人ほしい|恋人欲しい|彼氏ほしい|彼氏欲しい|彼女ほしい|彼女欲しい|真剣交際|婚活|恋活).*';
+    }
+    // 変更された項目 f が文字列なら、禁止の言葉を含んでいないか
+    function profileFieldOk(data, changed, f) {
+      return !(f in changed)
+        || !(data.get(f, '') is string)
+        || !data.get(f, '').matches(ngProfile());
+    }
+    function profileTextOk(data, changed) {
+      return profileFieldOk(data, changed, 'name')
+        && profileFieldOk(data, changed, 'bio')
+        && profileFieldOk(data, changed, 'hobby')
+        && profileFieldOk(data, changed, 'recentInterest')
+        && profileFieldOk(data, changed, 'idealFriend')
+        && profileFieldOk(data, changed, 'holidayActivity')
+        && profileFieldOk(data, changed, 'ngThings')
+        && profileFieldOk(data, changed, 'school')
+        && profileFieldOk(data, changed, 'work');
+    }
+
+    // マップ型の項目（{uid: 値}）で、自分のキー以外を変えていないか
+    function onlyOwnKeyChanged(field) {
+      return request.resource.data.get(field, {})
+        .diff(resource.data.get(field, {}))
+        .affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    // トークルームでアプリが変更してよいのは、自分の分の
+    //   hiddenAt（非表示にした時刻）／unreadCount（0に戻すだけ）／lastReadAt（既読時刻＝今）
+    function roomSelfUpdateOk() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let me = request.auth.uid;
+      return changed.hasOnly(['hiddenAt', 'unreadCount', 'lastReadAt'])
+        && onlyOwnKeyChanged('hiddenAt')
+        && onlyOwnKeyChanged('unreadCount')
+        && onlyOwnKeyChanged('lastReadAt')
+        && (!('unreadCount' in changed)
+            || request.resource.data.unreadCount[me] == 0)
+        && (!('lastReadAt' in changed)
+            || request.resource.data.lastReadAt[me] == request.time);
+    }
+
+    // 通報の種類（message_screen.dart の _kReportCategories と合わせること）
+    function reportCategories() {
+      return ['romance', 'sexual', 'money', 'harassment', 'fake', 'minor', 'other'];
+    }
+
+    // 広場に投稿できる人：ログイン済み・年齢確認済み・利用停止中でない
+    function canPostBoard() {
+      return signedIn() && isAgeVerified() && !isBanned();
+    }
+
+    // 連続投稿の防止（rate_limits/{uid} の項目 f を、前回から sec 秒以上あけて「今」にしたか）
+    function rateFieldOk(f, sec) {
+      let changed = resource == null
+        ? request.resource.data.keys()
+        : request.resource.data.diff(resource.data).affectedKeys();
+      return !(f in changed)
+        || !(f in request.resource.data)
+        || (request.resource.data[f] == request.time
+            && (resource == null
+                || !(f in resource.data)
+                || request.time > resource.data[f] + duration.value(sec, 's')));
+    }
+
     // ------------------------------------------------------------------------
     // users
     // ------------------------------------------------------------------------
@@ -61,11 +151,22 @@ service cloud.firestore {
       // 新規登録：plan は 'free' のみ許可。運営用の項目は書かせない
       allow create: if isSelf(uid)
         && (!('plan' in request.resource.data) || request.resource.data.plan == 'free')
-        && !request.resource.data.keys().hasAny(['planExpiresAt', 'role', 'isAdmin', 'isBanned']);
+        && !request.resource.data.keys().hasAny(['planExpiresAt', 'role', 'isAdmin', 'isBanned',
+             'ageVerified', 'verificationSubmittedAt', 'verificationRejectionReason',
+             'verificationImageUrl', 'ageVerifiedReviewUrl',
+             'messagedPeersCount', 'badge', 'badgeAwardedAt',
+             'planSource', 'planBeforeTrial', 'planSourceBeforeTrial', 'trialGrantedAt',
+             'welcomeTrialGranted',
+             'loginStreak', 'bestLoginStreak', 'lastLoginDate', 'points'])
+        // 友達作り専用：プロフィールに恋愛・出会い目的の言葉を書かせない
+        && profileTextOk(request.resource.data, request.resource.data.keys());
 
       // 自分のプロフィール更新：plan や運営用の項目は変更不可
+      //   ＋ 変更した文章の項目に恋愛・出会い目的の言葉を書かせない
       allow update: if isSelf(uid)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOnlyFields());
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOnlyFields())
+        && profileTextOk(request.resource.data,
+             request.resource.data.diff(resource.data).affectedKeys());
 
       // ⚠️ 移行用：古い方式の画面が、相手の likedBy / footprints / blockedBy に
       //    自分のIDを追加・削除できるようにする（自分のID以外は触れない）
@@ -82,64 +183,81 @@ service cloud.firestore {
       match /friends/{peerId} { allow read: if isSelf(uid); allow write: if false; }
       match /likes/{peerId}   { allow read: if isSelf(uid); allow write: if false; }
       match /blocks/{peerId}  { allow read: if isSelf(uid); allow write: if false; }
+      // 限定バッジ用「メッセージを送ったことがある相手」の印（Cloud Functions のみ）
+      match /messaged_peers/{peerId} { allow read, write: if false; }
 
-      // 課金で制限する情報・ブロックされた情報は本人にも直接は読ませない
+      // 課金で制限する情報は本人にも直接は読ませない（Cloud Functions の getInbox 経由）
       match /likedBy/{peerId}    { allow read, write: if false; }
       match /footprints/{peerId} { allow read, write: if false; }
-      match /blockedBy/{peerId}  { allow read, write: if false; }
+      // 自分をブロックした人：検索結果から除外するために本人だけ読める
+      match /blockedBy/{peerId}  { allow read: if isSelf(uid); allow write: if false; }
 
       match /private/{docId} { allow read, write: if isSelf(uid); }
+
+      // 運営から本人あての個別メッセージ
+      //  ・読めるのは本人だけ、送れる（作れる・消せる）のは運営だけ
+      //  ・本人ができるのは「既読にする（read を true にする）」ことだけ
+      match /admin_inbox/{messageId} {
+        allow read: if isSelf(uid);
+        allow create, delete: if isAdmin();
+        allow update: if isSelf(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read == true;
+      }
     }
 
     // ------------------------------------------------------------------------
     // chat_rooms（トークルーム）
     // ------------------------------------------------------------------------
     match /chat_rooms/{roomId} {
+      // 💡 最新メッセージの一部が入っているので、読めるのは年齢確認済みの人だけ
       // 1件取得：ルームIDに自分が含まれていれば可（まだ存在しないルームの確認も含む）
-      allow get: if isRoomMember(roomId);
+      allow get: if isRoomMember(roomId) && isAgeVerified();
       // 一覧取得：where('users', arrayContains: 自分) の検索のみ
-      allow list: if signedIn() && request.auth.uid in resource.data.users;
+      allow list: if signedIn() && request.auth.uid in resource.data.users
+        && isAgeVerified();
 
-      // 作成：2人だけのルームで、IDが「uid_uid」の形、
-      //       どちらかがブロックしている相手とは作れない
-      allow create: if isRoomMember(roomId)
-        && request.resource.data.users is list
-        && request.resource.data.users.size() == 2
-        && request.auth.uid in request.resource.data.users
-        && (roomId == request.resource.data.users[0] + '_' + request.resource.data.users[1]
-            || roomId == request.resource.data.users[1] + '_' + request.resource.data.users[0])
-        && !exists(blockPath(request.resource.data.users[0], request.resource.data.users[1]))
-        && !exists(blockPath(request.resource.data.users[1], request.resource.data.users[0]))
-        && !request.resource.data.keys().hasAny(['messageCountBy', 'blockedBy']);
+      // 作成：Cloud Functions（startTalk）のみ。
+      // 💡 アプリから作れると、月間のトーク開始上限を回避できてしまうため
+      allow create: if false;
 
-      // 更新：メンバー本人のみ。メンバー・送信数・ブロック印は変更不可。
-      //       ブロック後は「非表示」と「未読数」以外は更新できない
-      allow update: if isRoomMember(roomId)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['users', 'messageCountBy', 'blockedBy'])
-        && (resource.data.get('blockedBy', []).size() == 0
-            || request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['hiddenAt', 'unreadCount']));
+      // 更新：メンバー本人が「自分の分の」非表示・未読数・既読時刻を変えることだけ許可。
+      //       最新メッセージ・送信数・ブロック印などはサーバーだけが書き込む
+      allow update: if isRoomMember(roomId) && roomSelfUpdateOk();
 
       allow delete: if false;
 
       // ---------------- messages ----------------
       match /messages/{messageId} {
-        allow read: if isRoomMember(roomId);
+        // 読めるのはメンバーで、年齢確認が済んでいる人だけ
+        //  （運営は通報の確認のために読める：利用規約 第11条）
+        allow read: if (isRoomMember(roomId) && isAgeVerified()) || isAdmin();
 
-        // 送信者は必ず自分。ブロックされたルームには送れない
+        // 送信：送信者は必ず自分、年齢確認済み、ルームが存在しブロックされていない、
+        //       本文は1〜1000文字、時刻はサーバーの時刻
+        //       利用停止中でない、恋愛・出会い目的の言葉を含まない
         allow create: if isRoomMember(roomId)
+          && isAgeVerified()
+          && !isBanned()
+          && exists(roomPath(roomId))
+          && get(roomPath(roomId)).data.get('blockedBy', []).size() == 0
+          && request.resource.data.keys().hasOnly(['text', 'senderId', 'createdAt', 'readBy'])
           && request.resource.data.senderId == request.auth.uid
-          && (!existsAfter(roomPath(roomId))
-              || getAfter(roomPath(roomId)).data.get('blockedBy', []).size() == 0);
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && !request.resource.data.text.matches(ngMessage())
+          && request.resource.data.createdAt == request.time
+          && (!('readBy' in request.resource.data)
+              || request.resource.data.readBy == [request.auth.uid]);
 
-        // 既読などの更新はメンバーなら可。送信者のすり替えは不可
-        allow update: if isRoomMember(roomId)
-          && request.resource.data.senderId == resource.data.senderId;
+        // 送信後の書き換えは不可（既読はルームの lastReadAt で管理する）
+        allow update: if false;
 
-        // 削除は送信者本人のみ
-        allow delete: if isRoomMember(roomId)
-          && resource.data.senderId == request.auth.uid;
+        // 削除は送信者本人、または運営（規約違反のメッセージの削除）
+        allow delete: if (isRoomMember(roomId)
+          && resource.data.senderId == request.auth.uid)
+          || isAdmin();
       }
     }
 
@@ -169,7 +287,10 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     match /reports/{reportId} {
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['reporterId', 'reportedId', 'reason', 'createdAt'])
+        && request.resource.data.keys()
+             .hasOnly(['reporterId', 'reportedId', 'reason', 'category', 'createdAt'])
+        && (!('category' in request.resource.data)
+            || request.resource.data.category in reportCategories())
         && request.resource.data.reporterId == request.auth.uid
         && request.resource.data.reportedId is string
         && request.resource.data.reportedId != request.auth.uid
@@ -179,7 +300,18 @@ service cloud.firestore {
         && request.resource.data.reason.size() <= 1000
         && request.resource.data.createdAt == request.time;
       allow read: if isAdmin();
-      allow update, delete: if false;
+      // 運営は対応状況（status など）を書き込める
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // moderation_flags（恋愛・出会い目的の疑いがある投稿の記録）
+    // 作るのは Cloud Functions のみ。運営だけが読んで、対応済みにできる
+    // ------------------------------------------------------------------------
+    match /moderation_flags/{flagId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if false;
     }
 
     // ------------------------------------------------------------------------
@@ -207,16 +339,131 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // 💡 ご意見は60秒、広場の話題は60秒、広場のコメントは5秒に1回まで
     match /rate_limits/{uid} {
       allow read: if false;
       allow create, update: if isSelf(uid)
-        && request.resource.data.keys().hasOnly(['lastOpinionAt'])
-        && request.resource.data.lastOpinionAt == request.time
-        && (resource == null
-            || request.time > resource.data.lastOpinionAt + duration.value(60, 's'));
+        && request.resource.data.keys()
+             .hasOnly(['lastOpinionAt', 'lastThreadAt', 'lastCommentAt'])
+        && rateFieldOk('lastOpinionAt', 60)
+        && rateFieldOk('lastThreadAt', 60)
+        && rateFieldOk('lastCommentAt', 5);
     }
 
-    // invite_codes / invite_owners は Cloud Functions のみが読み書きする。
+    // ------------------------------------------------------------------------
+    // board_threads（広場の話題）＋ board_comments（コメント）
+    //  ・読めるのはログインしている人
+    //  ・投稿は年齢確認済み・利用停止中でない人だけ。恋愛・出会い目的の言葉は不可
+    //  ・コメント数（commentCount）はサーバーだけが更新する
+    //  ・削除は投稿した本人か運営
+    // ------------------------------------------------------------------------
+    match /board_threads/{threadId} {
+      allow read: if signedIn();
+
+      allow create: if canPostBoard()
+        && request.resource.data.keys()
+             .hasOnly(['title', 'authorId', 'createdAt', 'commentCount', 'lastCommentAt'])
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 50
+        // タイトルは改行なしの1行だけ
+        && !request.resource.data.title.matches('(?s).*[\\r\\n].*')
+        && !request.resource.data.title.matches(ngProfile())
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastCommentAt == request.time
+        && request.resource.data.commentCount == 0
+        && getAfter(/databases/$(database)/documents/rate_limits/$(request.auth.uid))
+             .data.lastThreadAt == request.time;
+
+      allow update: if false;
+      allow delete: if signedIn()
+        && (resource.data.authorId == request.auth.uid || isAdmin());
+
+      match /board_comments/{commentId} {
+        allow read: if signedIn();
+
+        allow create: if canPostBoard()
+          && exists(/databases/$(database)/documents/board_threads/$(threadId))
+          && request.resource.data.keys().hasOnly(['text', 'authorId', 'createdAt'])
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500
+          && !request.resource.data.text.matches(ngMessage())
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/rate_limits/$(request.auth.uid))
+               .data.lastCommentAt == request.time;
+
+        allow update: if false;
+        allow delete: if signedIn()
+          && (resource.data.authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 広場の通報（作るだけ。読めるのは運営）
+    // 💡 IDは「通報した人_話題_コメント（話題自体なら thread）」に固定。
+    //    同じ投稿への2回目の通報は「上書き」扱いになり、上書きは運営しかできないので止まる
+    match /board_reports/{reportId} {
+      allow create: if signedIn()
+        && reportId == request.auth.uid + '_' + request.resource.data.threadId + '_'
+             + request.resource.data.get('commentId', 'thread')
+        && request.resource.data.keys()
+             .hasOnly(['reporterId', 'targetUserId', 'threadId', 'commentId', 'reason', 'createdAt'])
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.targetUserId is string
+        && request.resource.data.targetUserId != request.auth.uid
+        && request.resource.data.threadId is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.reason.size() <= 100
+        && request.resource.data.createdAt == request.time;
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // invites（友達招待の記録）　
+    // 書き込みは Cloud Functions（redeemInviteCode）のみ。
+    // 招待された本人だけが、自分の記録（入力済みか・特典を受け取ったか）を読める
+    // ------------------------------------------------------------------------
+    match /invites/{uid} {
+      allow get: if isSelf(uid);
+      allow list, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // verification_requests（年齢確認の提出記録）
+    // 書き込みは Cloud Functions（submitVerification）のみ。読めるのは運営だけ
+    // ------------------------------------------------------------------------
+    match /verification_requests/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // bestie_notes（ふたりのノート：仲良しの人との写真の見せ合い）
+    //  ・ドキュメントIDは「2人のIDを小さい順に _ でつないだもの」
+    //  ・読めるのは、その2人だけ
+    //  ・写真の登録は Cloud Functions（setBestiePhoto）だけ（ライトプラン以降か確認する）
+    //  ・アプリができるのは、自分の「既読の時刻」（readAt.自分）を今にすることだけ
+    // ------------------------------------------------------------------------
+    match /bestie_notes/{pairId} {
+      allow read: if signedIn() && request.auth.uid in pairId.split('_');
+      allow write: if false;
+
+      match /days/{date} {
+        allow read: if signedIn() && request.auth.uid in pairId.split('_');
+        allow create, delete: if false;
+        allow update: if signedIn() && request.auth.uid in pairId.split('_')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && onlyOwnKeyChanged('readAt')
+          && request.resource.data.readAt[request.auth.uid] == request.time;
+      }
+    }
+
+    // bestie_notices（仲良しのお願いを送った記録）も Cloud Functions のみ。
+    // invite_codes / invite_owners / talk_quotas は Cloud Functions のみが読み書きする。
     // ルールに記載しない＝クライアントからは一切アクセスできない
   }
 }

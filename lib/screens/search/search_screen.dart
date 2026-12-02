@@ -137,12 +137,13 @@ class _Candidate {
 }
 
 // ============================================================================
-// この画面だけの見た目（空と雲のデザイン）
-// 💡 色を変えたいときは、ここの数字を変えるだけ
+// この画面だけの見た目
+// 💡 青っぽい色は、マイページと同じ「着せ替えの色（AppColors.point）」を使う。
+//    着せ替えを変えると、この画面の色もいっしょに変わる
 // ============================================================================
-const Color _kBlue = Color(0xFF6FA6E8); // ロゴ・アイコン
-const Color _kBlueSoft = Color(0xFFE5F0FC); // タグの背景など
-const Color _kChipText = Color(0xFF5B8FCF); // タグの文字
+Color get _kBlue => AppColors.point; // ロゴ・アイコン
+Color get _kBlueSoft => AppColors.point.withValues(alpha: 0.14); // タグの背景など
+Color get _kChipText => AppColors.point; // 好きなことの文字
 const Color _kNavy = Color(0xFF34507A); // 見出し・名前
 const Color _kSubText = Color(0xFF8295AE); // うすい文字
 const double _kPhotoAspect = 1.3; // カードの写真の「横÷縦」
@@ -251,7 +252,6 @@ class _CardShell extends StatelessWidget {
     );
   }
 }
-
 
 // ============================================================================
 // 画面
@@ -459,7 +459,9 @@ class _SearchScreenState extends State<SearchScreen> {
     // 💡 カテゴリー：好きなカテゴリーで、そのカテゴリーを選んでいる人だけ
     final cat = _categoryIndex;
     if (cat != null &&
-        !_stringList(d['favoriteCategories']).contains(_kCategories[cat].label)) {
+        !_stringList(
+          d['favoriteCategories'],
+        ).contains(_kCategories[cat].label)) {
       return false;
     }
 
@@ -773,6 +775,8 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: _buildSectionTitle(
                       icon: Icons.auto_awesome_rounded,
                       title: 'カテゴリーから探す',
+                      // 💡 検索欄とのすき間を、気持ちせまく
+                      topPadding: 14,
                       actionLabel: 'もっと見る',
                       onAction: () => _showFilterSheet(context),
                     ),
@@ -825,10 +829,11 @@ class _SearchScreenState extends State<SearchScreen> {
               children: [
                 Row(
                   children: [
-                    const Text(
+                    // 💡 ロゴの大きさは、ホームと同じ（文字30・ハート22）
+                    Text(
                       'frendy',
                       style: TextStyle(
-                        fontSize: 40,
+                        fontSize: 30,
                         height: 1.1,
                         fontWeight: FontWeight.w800,
                         fontStyle: FontStyle.italic,
@@ -836,13 +841,13 @@ class _SearchScreenState extends State<SearchScreen> {
                         color: _kBlue,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Transform.rotate(
                       angle: 0.2,
-                      child: const Icon(
+                      child: Icon(
                         Icons.favorite_border_rounded,
                         color: _kBlue,
-                        size: 30,
+                        size: 22,
                       ),
                     ),
                   ],
@@ -874,7 +879,7 @@ class _SearchScreenState extends State<SearchScreen> {
           // 💡 絞り込み（タグ・性別・年齢）
           IconButton(
             tooltip: '絞り込み',
-            icon: const Icon(Icons.tune_rounded, color: _kBlue, size: 28),
+            icon: Icon(Icons.tune_rounded, color: _kBlue, size: 28),
             onPressed: () => _showFilterSheet(context),
           ),
         ],
@@ -930,9 +935,10 @@ class _SearchScreenState extends State<SearchScreen> {
     required String title,
     required String actionLabel,
     required VoidCallback onAction,
+    double topPadding = 24, // 見出しの上のすき間
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 24, 12, 10),
+      padding: EdgeInsets.fromLTRB(22, topPadding, 12, 10),
       child: Row(
         children: [
           Icon(icon, color: _kBlue, size: 24),
@@ -1126,7 +1132,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (imageUrl == null) {
       return Container(
         color: _kBlueSoft,
-        child: const Center(
+        child: Center(
           child: Icon(Icons.person_rounded, size: 44, color: _kBlue),
         ),
       );
@@ -1233,7 +1239,7 @@ class _SearchScreenState extends State<SearchScreen> {
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 13,
           color: _kBlue,
           fontWeight: FontWeight.bold,
@@ -1303,7 +1309,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   hobby,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     height: 1.4,
                     color: _kChipText,
