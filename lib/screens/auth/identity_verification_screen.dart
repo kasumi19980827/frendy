@@ -34,6 +34,8 @@ class _IdentityVerificationScreenState
   bool _isStatusLoading = true;
   bool _statusLoadFailed = false;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _statusSub;
+  // 🔒 非承認の理由は、本人しか読めない users/{自分}/private/verification にある
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _reasonSub;
 
   // 💡 身分証画像を格納するStorageバケット
   static const String _storageBucket =
@@ -66,6 +68,9 @@ class _IdentityVerificationScreenState
   void dispose() {
     _cooldownTimer?.cancel();
     _statusSub?.cancel();
+    _reasonSub?.cancel();
+    // 🔒 端末に残った身分証の写真も消す
+    _deleteLocalImage(_imageFile);
     super.dispose();
   }
 
@@ -75,6 +80,7 @@ class _IdentityVerificationScreenState
   //    運営が承認・否認したら、画面を開いたままでもすぐに表示が切り替わる
   void _listenVerificationStatus() {
     _statusSub?.cancel();
+    _reasonSub?.cancel();
 
     if (myId.isEmpty) {
       _isStatusLoading = false;
@@ -93,11 +99,11 @@ class _IdentityVerificationScreenState
           (doc) {
             if (!mounted) return;
             final data = doc.data();
+            final rawStatus = data?['ageVerified'];
             setState(() {
-              _verificationStatus =
-                  (data?['ageVerified'] as String?) ?? 'unsubmitted';
-              _rejectionReason =
-                  (data?['verificationRejectionReason'] as String?) ?? '';
+              _verificationStatus = rawStatus is String && rawStatus.isNotEmpty
+                  ? rawStatus
+                  : 'unsubmitted';
               _isStatusLoading = false;
               _statusLoadFailed = false;
             });
@@ -111,6 +117,27 @@ class _IdentityVerificationScreenState
             });
           },
         );
+
+    _reasonSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(myId)
+        .collection('private')
+        .doc('verification')
+        .snapshots()
+        .listen((doc) {
+          if (!mounted) return;
+          final raw = doc.data()?['rejectionReason'];
+          setState(() => _rejectionReason = raw is String ? raw : '');
+        }, onError: (e) => debugPrint('非承認の理由の取得エラー: $e'));
+  }
+
+  // 🔒 端末に一時保存された身分証の写真を消す（提出後・取り消し時・画面を閉じたとき）
+  void _deleteLocalImage(File? file) {
+    if (file == null) return;
+    file.delete().catchError((Object e) {
+      debugPrint('一時ファイルの削除エラー: $e');
+      return file;
+    });
   }
 
   void _retryLoadStatus() {
@@ -144,7 +171,9 @@ class _IdentityVerificationScreenState
       }
 
       if (!mounted) return;
+      final File? old = _imageFile;
       setState(() => _imageFile = file);
+      _deleteLocalImage(old);
     } catch (e) {
       debugPrint('画像取得エラー: $e');
       _showSnackBar(
@@ -247,6 +276,7 @@ class _IdentityVerificationScreenState
           )
           .call();
 
+      _deleteLocalImage(imageFile);
       if (!mounted) return;
       setState(() {
         _verificationStatus = 'pending';
@@ -341,26 +371,32 @@ class _IdentityVerificationScreenState
 
   @override
   Widget build(BuildContext context) {
+    // 💡 PatternBackground はいつも同じ形で使う（着せ替えの背景を出す）
     return PopScope(
       // 💡 アップロード中に戻ると、提出が途中で止まってしまうため戻れないようにする
       canPop: !_isLoading,
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          title: const Text(
-            '年齢確認・本人確認',
-            style: TextStyle(
-              color: Colors.black87,
-              fontWeight: FontWeight.bold,
+      child: PatternBackground(
+        child: Scaffold(
+          backgroundColor: AppColors.scaffoldBg,
+          appBar: AppBar(
+            backgroundColor: AppColors.appbarBg,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            elevation: 0,
+            centerTitle: true,
+            iconTheme: IconThemeData(color: AppColors.appbarText),
+            automaticallyImplyLeading: !_isLoading,
+            title: Text(
+              '年齢確認・本人確認',
+              style: TextStyle(
+                color: AppColors.appbarText,
+                fontWeight: FontWeight.bold,
+                fontSize: 17,
+              ),
             ),
           ),
-          centerTitle: true,
-          elevation: 0,
-          backgroundColor: Colors.white,
-          iconTheme: const IconThemeData(color: Colors.black87),
-          automaticallyImplyLeading: !_isLoading,
+          body: _buildBody(),
         ),
-        body: _buildBody(),
       ),
     );
   }
@@ -375,57 +411,72 @@ class _IdentityVerificationScreenState
     if (_statusLoadFailed) return _buildLoadErrorView();
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildStatusCard(),
-          const SizedBox(height: 24),
+          const SizedBox(height: 14),
           if (_verificationStatus == 'pending')
             _buildPendingInfo()
           else if (_verificationStatus == 'verified')
             _buildVerifiedInfo()
           else ...[
             // 未提出・否認（rejected）・想定外の値は、提出フォームを表示する
-            const Text(
-              '年齢確認のお願い',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.black87,
+            _WhiteCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.shield_outlined,
+                        size: 20,
+                        color: AppColors.point,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '年齢確認のお願い',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.point,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Frendyは、安心・安全な友達作りのコミュニティを維持するため、18歳未満の方の利用を制限しています。メッセージの送信には、身分証による年齢確認が必須となります。',
+                    style: TextStyle(fontSize: 14, color: _kText, height: 1.6),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 10),
-            const Text(
-              'Frendyは、安心・安全な友達作りのコミュニティを維持するため、18歳未満の方の利用を制限しています。メッセージの送信には、身分証による年齢確認が必須となります。',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.black54,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
             _buildGuidelineCard(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
             _buildImagePickerSection(),
-            const SizedBox(height: 32),
+            const SizedBox(height: 22),
             _buildSubmitButton(),
             if (_cooldownSeconds > 0) ...[
               const SizedBox(height: 12),
               Center(
                 child: Text(
                   '再送信まで $_cooldownSeconds秒お待ちください',
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  style: const TextStyle(color: _kSubText, fontSize: 12),
                 ),
               ),
             ],
             const SizedBox(height: 16),
-            const Text(
-              '提出いただいた画像は年齢確認のみに使用し、運営の審査担当者以外が見ることはありません。確認が終わると、画像は自動で削除されます。',
-              style: TextStyle(fontSize: 11, color: Colors.grey, height: 1.5),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                '提出いただいた画像は年齢確認のみに使用し、運営の審査担当者以外が見ることはありません。確認が終わると、画像は自動で削除されます。',
+                style: TextStyle(fontSize: 11, color: _kSubText, height: 1.5),
+              ),
             ),
           ],
-          const SizedBox(height: 40),
         ],
       ),
     );
@@ -436,23 +487,32 @@ class _IdentityVerificationScreenState
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
-            const SizedBox(height: 16),
-            const Text(
-              '確認状況を読み込めませんでした。\n通信環境をご確認ください。',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black54, height: 1.5),
-            ),
-            const SizedBox(height: 20),
-            OutlinedButton(
-              onPressed: _retryLoadStatus,
-              style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-              child: const Text('再読み込み'),
-            ),
-          ],
+        child: _WhiteCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_off_rounded, size: 48, color: _kSubText),
+              const SizedBox(height: 16),
+              const Text(
+                '確認状況を読み込めませんでした。\n通信環境をご確認ください。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: _kText, height: 1.5),
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton(
+                onPressed: _retryLoadStatus,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.point,
+                  side: BorderSide(color: AppColors.point, width: 1.5),
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text(
+                  '再読み込み',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -462,25 +522,31 @@ class _IdentityVerificationScreenState
   Widget _buildLoadingView() {
     final double? progress = _uploadProgress;
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 56,
-            height: 56,
-            child: CircularProgressIndicator(
-              color: AppColors.point,
-              value: progress != null && progress > 0 ? progress : null,
-            ),
+      child: Padding(
+        padding: const EdgeInsets.all(40),
+        child: _WhiteCard(
+          padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 56,
+                height: 56,
+                child: CircularProgressIndicator(
+                  color: AppColors.point,
+                  value: progress != null && progress > 0 ? progress : null,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                progress != null
+                    ? 'アップロード中... ${(progress * 100).toStringAsFixed(0)}%'
+                    : '送信中...',
+                style: const TextStyle(color: _kText, fontSize: 13),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            progress != null
-                ? 'アップロード中... ${(progress * 100).toStringAsFixed(0)}%'
-                : '送信中...',
-            style: const TextStyle(color: Colors.black54, fontSize: 13),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -494,12 +560,12 @@ class _IdentityVerificationScreenState
 
     switch (_verificationStatus) {
       case 'verified':
-        statusColor = Colors.green;
+        statusColor = const Color(0xFF4CAF7D);
         statusText = '年齢確認 承認済み';
         statusIcon = Icons.verified;
         break;
       case 'pending':
-        statusColor = Colors.orange;
+        statusColor = const Color(0xFFF0A040);
         statusText = '身分証 確認中';
         statusIcon = Icons.hourglass_empty_rounded;
         break;
@@ -509,35 +575,33 @@ class _IdentityVerificationScreenState
         statusIcon = Icons.error_outline_rounded;
         break;
       default:
-        statusColor = Colors.grey;
+        statusColor = _kSubText;
         statusText = '年齢確認 未完了';
         statusIcon = Icons.gpp_maybe_rounded;
     }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: statusColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: statusColor.withValues(alpha: 0.3),
-          width: 1.5,
-        ),
-      ),
+    return _WhiteCard(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 18),
       child: Column(
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(statusIcon, color: statusColor, size: 24),
-              const SizedBox(width: 8),
-              Flexible(
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(statusIcon, color: statusColor, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Text(
                   statusText,
                   style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w900,
                     color: statusColor,
                   ),
                 ),
@@ -546,15 +610,22 @@ class _IdentityVerificationScreenState
           ),
           if (_verificationStatus == 'rejected' &&
               _rejectionReason.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              '理由: $_rejectionReason',
-              style: const TextStyle(
-                fontSize: 13,
-                color: Colors.redAccent,
-                fontWeight: FontWeight.bold,
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
               ),
-              textAlign: TextAlign.center,
+              child: Text(
+                '理由: $_rejectionReason',
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ],
@@ -563,47 +634,42 @@ class _IdentityVerificationScreenState
   }
 
   Widget _buildGuidelineCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey[200]!),
-      ),
-      child: const Column(
+    Widget heading(IconData icon, String text) => Row(
+      children: [
+        Icon(icon, size: 18, color: AppColors.point),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 14,
+            color: _kNavy,
+          ),
+        ),
+      ],
+    );
+
+    return _WhiteCard(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '💡 ご利用可能な確認書類（いずれか1つ）',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
-              color: Colors.black87,
-            ),
-          ),
-          SizedBox(height: 8),
-          Text(
+          heading(Icons.badge_outlined, 'ご利用可能な確認書類（いずれか1つ）'),
+          const SizedBox(height: 8),
+          const Text(
             '・運転免許証\n'
             '・マイナンバーカード（表面のみ）\n'
             '・パスポート\n'
             '・在留カード / 特別永住者証明書',
-            style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.6),
+            style: TextStyle(fontSize: 13, color: _kText, height: 1.6),
           ),
-          SizedBox(height: 12),
-          Text(
-            '📸 撮影のポイント',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
-              color: Colors.black87,
-            ),
-          ),
-          SizedBox(height: 8),
-          Text(
+          const SizedBox(height: 14),
+          heading(Icons.photo_camera_outlined, '撮影のポイント'),
+          const SizedBox(height: 8),
+          const Text(
             '・生年月日・書類の名称・発行者がはっきり読めるように撮影してください\n'
             '・光の反射や指で文字が隠れないようにしてください\n'
             '・マイナンバーカードの裏面（個人番号）は撮影しないでください',
-            style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.6),
+            style: TextStyle(fontSize: 13, color: _kText, height: 1.6),
           ),
         ],
       ),
@@ -611,104 +677,118 @@ class _IdentityVerificationScreenState
   }
 
   Widget _buildImagePickerSection() {
-    return Center(
-      child: Column(
-        children: [
-          GestureDetector(
+    final Color point = AppColors.point;
+    return Column(
+      children: [
+        Material(
+          color: Colors.white.withValues(alpha: 0.94),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(26),
+            side: BorderSide(color: point.withValues(alpha: 0.35), width: 1.5),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
             onTap: () {
               showModalBottomSheet(
                 context: context,
                 backgroundColor: Colors.white,
                 shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
                 ),
                 builder: (sheetContext) => SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ListTile(
-                        leading: const Icon(
-                          Icons.camera_alt,
-                          color: Colors.black87,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ListTile(
+                          leading: Icon(Icons.camera_alt, color: point),
+                          title: const Text(
+                            '写真を撮影する',
+                            style: TextStyle(color: _kNavy),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _pickImage(ImageSource.camera);
+                          },
                         ),
-                        title: const Text('写真を撮影する'),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          _pickImage(ImageSource.camera);
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(
-                          Icons.photo_library,
-                          color: Colors.black87,
+                        ListTile(
+                          leading: Icon(Icons.photo_library, color: point),
+                          title: const Text(
+                            'ライブラリから選択',
+                            style: TextStyle(color: _kNavy),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _pickImage(ImageSource.gallery);
+                          },
                         ),
-                        title: const Text('ライブラリから選択'),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          _pickImage(ImageSource.gallery);
-                        },
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );
             },
-            child: Container(
+            child: SizedBox(
               width: double.infinity,
               height: 200,
-              decoration: BoxDecoration(
-                color: Colors.grey[100],
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey[300]!, width: 1),
-              ),
               child: _imageFile == null
                   ? Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Icons.add_a_photo,
-                          size: 40,
-                          color: Colors.grey[400],
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: point.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.add_a_photo_rounded,
+                            size: 30,
+                            color: point,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         const Text(
                           '身分証の写真をアップロード',
                           style: TextStyle(
                             fontSize: 14,
-                            color: Colors.grey,
+                            color: _kNavy,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: 4),
                         const Text(
                           'タップしてカメラ・写真を選択',
-                          style: TextStyle(fontSize: 11, color: Colors.grey),
+                          style: TextStyle(fontSize: 11, color: _kSubText),
                         ),
                       ],
                     )
-                  : ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.file(
-                        _imageFile!,
-                        fit: BoxFit.contain,
-                        width: double.infinity,
-                      ),
+                  : Image.file(
+                      _imageFile!,
+                      fit: BoxFit.contain,
+                      width: double.infinity,
                     ),
             ),
           ),
-          if (_imageFile != null) ...[
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: () => setState(() => _imageFile = null),
-              icon: const Icon(Icons.delete, color: Colors.redAccent, size: 18),
-              label: const Text(
-                '写真を削除',
-                style: TextStyle(color: Colors.redAccent),
-              ),
+        ),
+        if (_imageFile != null) ...[
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () {
+              final File? old = _imageFile;
+              setState(() => _imageFile = null);
+              _deleteLocalImage(old);
+            },
+            icon: const Icon(Icons.delete, color: Colors.redAccent, size: 18),
+            label: const Text(
+              '写真を削除',
+              style: TextStyle(color: Colors.redAccent),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
@@ -724,11 +804,9 @@ class _IdentityVerificationScreenState
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.point,
           foregroundColor: Colors.white,
-          disabledBackgroundColor: Colors.grey[200],
-          disabledForegroundColor: Colors.grey[400],
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(27),
-          ),
+          disabledBackgroundColor: Colors.white.withValues(alpha: 0.7),
+          disabledForegroundColor: _kSubText,
+          shape: const StadiumBorder(),
           elevation: 0,
         ),
         child: Text(
@@ -740,23 +818,30 @@ class _IdentityVerificationScreenState
   }
 
   Widget _buildPendingInfo() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+    return _WhiteCard(
+      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
       child: Column(
         children: [
-          const Icon(
-            Icons.mark_email_read_outlined,
-            size: 64,
-            color: Colors.orange,
+          Container(
+            width: 96,
+            height: 96,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0A040).withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.mark_email_read_outlined,
+              size: 48,
+              color: Color(0xFFF0A040),
+            ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           const Text(
             '現在、運営チームで確認中です',
             style: TextStyle(
               fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
+              fontWeight: FontWeight.w900,
+              color: _kNavy,
             ),
           ),
           const SizedBox(height: 12),
@@ -764,18 +849,23 @@ class _IdentityVerificationScreenState
             '提出された身分証を順番に確認しております。\n'
             '通常、数分〜24時間以内に完了いたします。確認が完了すると、この画面も自動で「承認済み」に切り替わり、すべての機能がご利用可能になります。',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.6),
+            style: TextStyle(fontSize: 13, color: _kText, height: 1.6),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 28),
           SizedBox(
-            width: 150,
+            width: 160,
+            height: 46,
             child: OutlinedButton(
               onPressed: () => Navigator.pop(context),
               style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.grey),
+                foregroundColor: AppColors.point,
+                side: BorderSide(color: AppColors.point, width: 1.5),
                 shape: const StadiumBorder(),
               ),
-              child: const Text('戻る', style: TextStyle(color: Colors.black87)),
+              child: const Text(
+                '戻る',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ),
         ],
@@ -784,19 +874,30 @@ class _IdentityVerificationScreenState
   }
 
   Widget _buildVerifiedInfo() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+    return _WhiteCard(
+      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
       child: Column(
         children: [
-          const Icon(Icons.gpp_good_rounded, size: 64, color: Colors.green),
-          const SizedBox(height: 24),
+          Container(
+            width: 96,
+            height: 96,
+            decoration: BoxDecoration(
+              color: const Color(0xFF4CAF7D).withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.gpp_good_rounded,
+              size: 50,
+              color: Color(0xFF4CAF7D),
+            ),
+          ),
+          const SizedBox(height: 20),
           const Text(
             '年齢確認は完了しています',
             style: TextStyle(
               fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
+              fontWeight: FontWeight.w900,
+              color: _kNavy,
             ),
           ),
           const SizedBox(height: 12),
@@ -805,23 +906,63 @@ class _IdentityVerificationScreenState
             '安心・安全なコミュニティ作りへのご協力に感謝いたします。\n\n'
             'Frendyのすべての機能をお楽しみください！',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.6),
+            style: TextStyle(fontSize: 13, color: _kText, height: 1.6),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 28),
           SizedBox(
-            width: 150,
+            width: 160,
+            height: 46,
             child: ElevatedButton(
               onPressed: () => Navigator.pop(context),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.black87,
+                backgroundColor: AppColors.point,
                 foregroundColor: Colors.white,
+                elevation: 0,
                 shape: const StadiumBorder(),
               ),
-              child: const Text('戻る'),
+              child: const Text(
+                '戻る',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 見た目の部品（ほかの画面とそろえる）
+// ----------------------------------------------------------------------------
+const Color _kNavy = Color(0xFF34507A); // 見出し・名前
+const Color _kText = Color(0xFF4A5A70); // ふつうの文字
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 白い角丸カード（少し透けて、やわらかい影つき）
+class _WhiteCard extends StatelessWidget {
+  const _WhiteCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: _kSoftShadow,
+      ),
+      child: child,
     );
   }
 }

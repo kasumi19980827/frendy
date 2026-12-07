@@ -57,22 +57,22 @@ class DefaultFirebaseOptions {
     projectId: 'frendy-app-project',
     storageBucket: 'frendy-app-project.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyDMtF2zQhKZ4V3IW5qj8zaGJqvUFTXuGZs',
-    appId: '1:982968813521:ios:5bbfc39ca6fdede148c2f0',
+    appId: '1:982968813521:ios:5508593089150bf948c2f0',
     messagingSenderId: '982968813521',
     projectId: 'frendy-app-project',
     storageBucket: 'frendy-app-project.firebasestorage.app',
-    iosBundleId: 'com.example.matchingApp',
+    iosClientId: '982968813521-dusfl98slkhc8r00eluai4v9vff4984e.apps.googleusercontent.com',
+    iosBundleId: 'com.frendyapp.frendy',
   );
-
   static const FirebaseOptions macos = FirebaseOptions(
     apiKey: 'AIzaSyDMtF2zQhKZ4V3IW5qj8zaGJqvUFTXuGZs',
     appId: '1:982968813521:ios:5bbfc39ca6fdede148c2f0',
     messagingSenderId: '982968813521',
     projectId: 'frendy-app-project',
     storageBucket: 'frendy-app-project.firebasestorage.app',
+    iosClientId: '982968813521-d13g927ltrui44d8s79fk6ogl7ft5n3o.apps.googleusercontent.com',
     iosBundleId: 'com.example.matchingApp',
   );
 
@@ -85,5 +85,4 @@ class DefaultFirebaseOptions {
     storageBucket: 'frendy-app-project.firebasestorage.app',
     measurementId: 'G-NSEDD3BGTG',
   );
-
 }

@@ -85,7 +85,46 @@ class _HomeScreenState extends State<HomeScreen> {
           .collection('users')
           .doc(uid)
           .snapshots();
+      // 💡 新規登録したばかりの人には、はじめに使い方の説明を1回だけ出す
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
     }
+  }
+
+  // ==========================================================================
+  // はじめての使い方ガイド
+  //  ・登録から3日以内の人に、1回だけ表示する
+  //  ・見たことは users/{uid}/private/settings の guideSeen に保存する
+  //    （本人だけが読み書きできる場所なので、ルールの変更は不要）
+  // ==========================================================================
+  static const Duration _kGuideWindow = Duration(days: 3);
+  bool _guideChecked = false;
+
+  Future<void> _maybeShowGuide() async {
+    if (_guideChecked) return;
+    _guideChecked = true;
+    final user = FirebaseAuth.instance.currentUser;
+    final created = user?.metadata.creationTime;
+    if (user == null || created == null) return;
+    if (DateTime.now().difference(created) > _kGuideWindow) return;
+
+    final ref = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('private')
+        .doc('settings');
+    try {
+      final snap = await ref.get().timeout(_kNetworkTimeout);
+      if (snap.data()?['guideSeen'] == true) return;
+      // 💡 先に「見た」と保存しておく（途中でアプリを閉じても、何度も出ないように）
+      await ref
+          .set({'guideSeen': true}, SetOptions(merge: true))
+          .timeout(_kNetworkTimeout);
+    } catch (e) {
+      debugPrint('使い方ガイドの確認エラー: $e');
+      return; // 確認できないときは出さない（毎回出てしまうのを防ぐ）
+    }
+    if (!mounted) return;
+    await showGuideDialog(context);
   }
 
   // お知らせの見張りを（作り直して）始める
@@ -568,9 +607,11 @@ class _HomeScreenState extends State<HomeScreen> {
         'text': text,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // 🔒 merge: true … ほかの連投制限の記録（トーク・広場）を消さないように、
+      //    この項目だけを書き換える（ルールでも、項目を消す書き込みは拒否している）
       batch.set(db.collection('rate_limits').doc(uid), {
         'lastOpinionAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
       await batch.commit().timeout(_kNetworkTimeout);
 
       if (!mounted) return;
@@ -1064,7 +1105,9 @@ class _InviteSheetState extends State<_InviteSheet> {
           Text(
             '※ 友達には、登録してから$_kInviteRedeemWindowDays日以内に、このコードを入力してもらってください。\n'
             '※ あなたが受け取れる特典は、$_kInviterRewardLimit回（3ヶ月分）までです。\n'
-            '※ すでにストアでプレミアムプランをご契約中の方には、特典はつきません。',
+            '※ すでにストアでプレミアムプランをご契約中の方には、特典はつきません。\n'
+            '※ ライトプランをご契約中の方は、無料期間中もライトプランの料金がかかります（自動では止まりません）。'
+            '無料期間が終わると、ライトプランに戻ります。',
             style: TextStyle(
               fontSize: 11,
               color: Colors.grey[600],
@@ -1684,6 +1727,263 @@ class _PointsSheet extends StatelessWidget {
           ),
           SizedBox(height: MediaQuery.paddingOf(context).bottom),
         ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// はじめての使い方ガイド（横にスワイプして読む4ページ）
+// 💡 ほかの画面からも開けるように、外から呼べる関数にしている
+// ============================================================================
+Future<void> showGuideDialog(BuildContext context) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: Colors.black.withValues(alpha: 0.35),
+    transitionDuration: const Duration(milliseconds: 250),
+    pageBuilder: (_, __, ___) => const _GuideDialog(),
+    transitionBuilder: (_, anim, __, child) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween(
+          begin: 0.94,
+          end: 1.0,
+        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _GuidePage {
+  const _GuidePage({
+    required this.icon,
+    required this.label,
+    required this.title,
+    required this.body,
+    this.note,
+  });
+  final IconData icon;
+  final String label; // 「STEP 1」など
+  final String title;
+  final String body;
+  final String? note; // 小さな注意書き
+}
+
+const List<_GuidePage> _kGuidePages = [
+  _GuidePage(
+    icon: Icons.person_outline_rounded,
+    label: 'STEP 1',
+    title: 'プロフィールを設定しよう！',
+    body: '写真・自己紹介・好きなことを入れると、\n趣味の合う人に見つけてもらいやすくなります。',
+  ),
+  _GuidePage(
+    icon: Icons.search_rounded,
+    label: 'STEP 2',
+    title: '検索画面で\n趣味の合う仲間を探そう！',
+    body: '「探す」で、キーワードやカテゴリーから\n気になる人を見つけてトークしてみよう。',
+    note: '※ トークには年齢確認が必要です',
+  ),
+  _GuidePage(
+    icon: Icons.palette_outlined,
+    label: 'お得な情報',
+    title: 'ポイントを貯めると\n期間限定の着せ替えが貰えるよ！',
+    body: '毎日ログインで ＋3pt、新しい人とトークで ＋5pt。\n50pt 貯まると、期間限定の着せ替えが使えます。',
+  ),
+  _GuidePage(
+    icon: Icons.card_giftcard_rounded,
+    label: 'お得な情報',
+    title: '友達招待をすると\nプレミアムを1ヶ月無料体験できるよ！',
+    body: '招待した友達が年齢確認を完了すると、\nあなたも友達も1ヶ月無料になります。',
+    note: '※ 招待コードは、ホームの招待バナーの「詳細」から',
+  ),
+];
+
+class _GuideDialog extends StatefulWidget {
+  const _GuideDialog();
+
+  @override
+  State<_GuideDialog> createState() => _GuideDialogState();
+}
+
+class _GuideDialogState extends State<_GuideDialog> {
+  final PageController _controller = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool get _isLast => _page == _kGuidePages.length - 1;
+
+  void _next() {
+    if (_isLast) {
+      Navigator.pop(context);
+      return;
+    }
+    _controller.nextPage(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color point = AppColors.point;
+    const Color navy = Color(0xFF34507A);
+    const Color sub = Color(0xFF8295AE);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(30),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            height: 500,
+            child: Column(
+              children: [
+                // --- 上：スキップ ---
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: TextButton.styleFrom(foregroundColor: sub),
+                      child: Text(_isLast ? '' : 'スキップ'),
+                    ),
+                  ),
+                ),
+                // --- ページ（横にスワイプ）---
+                Expanded(
+                  child: PageView.builder(
+                    controller: _controller,
+                    itemCount: _kGuidePages.length,
+                    onPageChanged: (i) => setState(() => _page = i),
+                    itemBuilder: (context, i) {
+                      final p = _kGuidePages[i];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 104,
+                              height: 104,
+                              decoration: BoxDecoration(
+                                color: point.withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(p.icon, size: 52, color: point),
+                            ),
+                            const SizedBox(height: 18),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: point,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                p.label,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              p.title,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                height: 1.4,
+                                fontWeight: FontWeight.w900,
+                                color: navy,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              p.body,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                height: 1.6,
+                                color: Color(0xFF4A5A70),
+                              ),
+                            ),
+                            if (p.note != null) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                p.note!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: sub,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                // --- 何ページ目か ---
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (var i = 0; i < _kGuidePages.length; i++)
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        width: i == _page ? 18 : 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(4),
+                          color: i == _page
+                              ? point
+                              : point.withValues(alpha: 0.25),
+                        ),
+                      ),
+                  ],
+                ),
+                // --- 次へ／はじめる ---
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 22),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: _next,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: point,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text(
+                        _isLast ? 'はじめる' : '次へ',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -186,10 +186,15 @@ class _MypageScreenState extends State<MypageScreen> {
             final rawPlan = data['plan'];
             // 💡 友達招待の無料体験中は、ストアでの解約が不要なので「フリー」扱いにする
             //    （ただし、体験前にストアで契約していたプランがあれば、そちらで判定する）
+            // 🔒 サーバーは App Store の契約を planSource = 'apple' で記録する
+            //    （以前の 'store' だけを見ていると、無料体験中にストアの契約がある人を
+            //      「フリー」と判定してしまい、退会時に解約の案内が出ず請求が続いてしまう）
             if (data['planSource'] == 'trial') {
               final before = data['planBeforeTrial'];
+              final beforeSource = data['planSourceBeforeTrial'];
               _plan =
-                  data['planSourceBeforeTrial'] == 'store' && before is String
+                  (beforeSource == 'apple' || beforeSource == 'store') &&
+                      before is String
                   ? before
                   : 'free';
             } else {

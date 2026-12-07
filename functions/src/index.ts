@@ -1,6 +1,6 @@
 // functions/src/index.ts
 // 他人のデータを書き換える操作と、課金プランで制限する読み取りはすべてここで行う。
-import { randomBytes, randomUUID } from "crypto";
+import { createSign, randomBytes, randomUUID } from "crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import {
@@ -20,7 +20,8 @@ import {
   onDocumentWritten,
   onDocumentDeleted,
 } from "firebase-functions/v2/firestore";
-import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
+import { CallableRequest, HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 initializeApp();
@@ -39,7 +40,7 @@ const FOOTPRINT_THROTTLE_MS = 10 * 60 * 1000; // 同じ相手への足跡は10�
 // プランごとに「モザイクにする」対象
 // 💡 料金プラン（2026年11月26日改定）
 //   free     … 0円   ：トーク開始 月5人。足跡・いいねはモザイク
-//   light    … 250円 ：トーク開始 月15人。足跡・いいねした人を見られる
+//   light    … 300円 ：トーク開始 月15人。足跡・いいねした人を見られる
 //   premium  … 480円 ：トーク開始 無制限。足跡・いいね ＋ 検索でプロフィール優先表示
 //   ※ standard（旧480円・月40人）は廃止。もし残っていればプレミアムと同じ扱い（無制限）
 const LOCKED_PLANS: Record<"likedBy" | "footprints", string[]> = {
@@ -53,6 +54,20 @@ const LOCKED_PLANS: Record<"likedBy" | "footprints", string[]> = {
 function authUid(req: CallableRequest): string {
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "ログインが必要です");
+  return uid;
+}
+
+// 🔒 メールの確認が済んだ人だけ（Google・Apple は確認済みとして扱う）。
+//    でたらめなメールで作った使い捨てアカウントから、いいね・足跡・申請などを
+//    大量に送りつけられないようにする
+function verifiedUid(req: CallableRequest): string {
+  const uid = authUid(req);
+  const token = req.auth?.token as Record<string, unknown> | undefined;
+  const provider = (token?.firebase as Record<string, unknown> | undefined)?.sign_in_provider;
+  const ok = token?.email_verified === true || provider === "google.com" || provider === "apple.com";
+  if (!ok) {
+    throw new HttpsError("permission-denied", "メールアドレスの確認を完了してください");
+  }
   return uid;
 }
 
@@ -140,7 +155,7 @@ export const getInviteCode = onCall(OPTS, async (req) => {
 // 友達申請の送信（条件はすべてサーバーで確認する）
 // ---------------------------------------------------------------------------
 export const sendFriendRequest = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
 
   const [me, peer, myBlock, peerBlock, friend, room, incoming] = await db.getAll(
@@ -505,7 +520,7 @@ export const onMessageCreated = onDocumentCreated(
 // 友達申請の承認
 // ---------------------------------------------------------------------------
 export const acceptFriendRequest = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const requestId = (req.data as Record<string, unknown> | null)?.requestId;
   if (
     typeof requestId !== "string" ||
@@ -610,7 +625,7 @@ export const blockUser = onCall(OPTS, async (req) => {
 // いいね（他画面から呼ぶ。相手側の likedBy はサーバーだけが書ける）
 // ---------------------------------------------------------------------------
 export const likeUser = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
 
   const [peer, b1, b2] = await db.getAll(
@@ -635,7 +650,7 @@ export const likeUser = onCall(OPTS, async (req) => {
 // 足跡（ProfileDetailScreen 表示時に呼ぶ）
 // ---------------------------------------------------------------------------
 export const recordFootprint = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
 
   const [peer, b1, b2, existing] = await db.getAll(
@@ -747,7 +762,7 @@ function isNameMissing(me: DocumentSnapshot): boolean {
 // （相手が自分をブロックしているかは「やり取りできるか」だけを返し、詳細は伝えない）
 // ---------------------------------------------------------------------------
 export const getProfileState = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
 
   const [me, peer, myBlock, peerBlock, room, quota] = await db.getAll(
@@ -775,7 +790,7 @@ export const getProfileState = onCall(OPTS, async (req) => {
 // すでにルームがある相手なら、枠は使わない
 // ---------------------------------------------------------------------------
 export const startTalk = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
   const room = roomRef(uid, peerId);
 
@@ -1097,7 +1112,7 @@ export const deleteAccount = onCall(
 // ロック中は相手のIDも名前も画像も返さない）
 // ---------------------------------------------------------------------------
 export const getInbox = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const data = (req.data ?? {}) as Record<string, unknown>;
   const type = data.type;
   if (type !== "likedBy" && type !== "footprints") {
@@ -1203,10 +1218,16 @@ export const submitVerification = onCall(OPTS, async (req) => {
       //    運営以外が開いても画像は見られない（管理者ログインが必要なページ）。
       ageVerifiedReviewUrl: reviewUrl,
       verificationSubmittedAt: now,
-      verificationRejectionReason: "",
+      // 🔒 非承認の理由は、本人しか読めない private/verification に置く（ここからは消す）
+      verificationRejectionReason: FieldValue.delete(),
       // 以前のバージョンで保存していた、誰でも見られる身分証のURLを消す
       verificationImageUrl: FieldValue.delete(),
     },
+    { merge: true },
+  );
+  batch.set(
+    userRef(uid).collection("private").doc("verification"),
+    { rejectionReason: FieldValue.delete(), updatedAt: now },
     { merge: true },
   );
   await batch.commit();
@@ -1261,6 +1282,27 @@ async function deleteVerificationImage(uid: string, result: string): Promise<voi
 }
 
 export const onVerificationReviewed = onDocumentUpdated("users/{uid}", async (event) => {
+  // 🔒 運営が users/{uid} に書いた「非承認の理由」は、ほかのユーザーからも見えてしまう
+  //    （理由に「18歳未満」などが入ると、年齢がわかってしまう）。
+  //    本人しか読めない private/verification に移して、users からは消す
+  const reason = event.data?.after.get("verificationRejectionReason");
+  if (typeof reason === "string" && reason !== "") {
+    try {
+      const batch = db.batch();
+      batch.set(
+        userRef(event.params.uid).collection("private").doc("verification"),
+        { rejectionReason: reason.slice(0, 500), updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+      batch.update(userRef(event.params.uid), {
+        verificationRejectionReason: FieldValue.delete(),
+      });
+      await batch.commit();
+    } catch (e) {
+      logger.error("非承認の理由の移動に失敗", { uid: event.params.uid, error: String(e) });
+    }
+  }
+
   const before = event.data?.before.get("ageVerified");
   const after = event.data?.after.get("ageVerified");
   // 結果が「承認」か「非承認」に変わったときだけ動く
@@ -1744,7 +1786,7 @@ export const onBestiesWritten = onDocumentWritten(
 //    先に「送ったことがある」記録（bestie_notices）を作っておく
 // ---------------------------------------------------------------------------
 export const respondBestieRequest = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const data = (req.data ?? {}) as Record<string, unknown>;
   const roomId = data.roomId;
   const messageId = data.messageId;
@@ -1837,7 +1879,7 @@ const BESTIE_PHOTO_LIMITS: Record<string, number> = {
 const BESTIE_PHOTO_MESSAGE = "📷 ふたりのノートに、きょうの写真をのせたよ！";
 
 export const setBestiePhoto = onCall(OPTS, async (req) => {
-  const uid = authUid(req);
+  const uid = verifiedUid(req);
   const peerId = peerIdOf(req, uid);
   const path = (req.data as Record<string, unknown> | null)?.path;
   const pairId = [uid, peerId].sort().join("_");
@@ -1849,22 +1891,32 @@ export const setBestiePhoto = onCall(OPTS, async (req) => {
   ) {
     throw new HttpsError("invalid-argument", "不正な写真の場所です");
   }
+  // 🔒 のせられなかった写真は、どんな理由でも Storage に残さない（容量・個人情報の無駄）
+  const discard = () =>
+    getStorage().bucket(STORAGE_BUCKET).file(path).delete().catch(() => undefined);
 
-  const [me, friend, myBlock, peerBlock, besties] = await db.getAll(
+  const [me, friend, myBlock, peerBlock, besties, peerBesties] = await db.getAll(
     userRef(uid),
     sub(uid, "friends", peerId),
     sub(uid, "blocks", peerId),
     sub(peerId, "blocks", uid),
     userRef(uid).collection("private").doc("besties"),
+    userRef(peerId).collection("private").doc("besties"),
   );
   const plan = effectivePlan(me);
   const limit = BESTIE_PHOTO_LIMITS[plan] ?? 1;
   if (me.get("isBanned") === true) {
+    await discard();
     throw new HttpsError("permission-denied", "現在、アカウントの利用が制限されています");
   }
   const ids = besties.exists ? besties.get("ids") : [];
+  // 🔒 相手も自分を仲良しに登録している（＝お願いを承認した）ときだけ写真をのせられる。
+  //    片方だけの登録で、相手が望んでいない写真を送りつけられないようにする
+  const peerIds = peerBesties.exists ? peerBesties.get("ids") : [];
   if (!friend.exists || myBlock.exists || peerBlock.exists ||
-      !Array.isArray(ids) || !ids.includes(peerId)) {
+      !Array.isArray(ids) || !ids.includes(peerId) ||
+      !Array.isArray(peerIds) || !peerIds.includes(uid)) {
+    await discard();
     throw new HttpsError("failed-precondition", "この人のノートには写真をのせられません");
   }
 
@@ -1874,8 +1926,9 @@ export const setBestiePhoto = onCall(OPTS, async (req) => {
   if (!exists) throw new HttpsError("not-found", "写真が見つかりません。もう一度お試しください");
   const [meta] = await file.getMetadata();
   const size = Number(meta.size ?? 0);
+  // 🔒 JPEG / PNG / HEIC だけ（SVG など、中に命令を書ける形式は受け付けない）
   if (size <= 0 || size > BESTIE_PHOTO_MAX_BYTES ||
-      !String(meta.contentType ?? "").startsWith("image/")) {
+      !/^image\/(jpeg|png|heic|heif)$/.test(String(meta.contentType ?? ""))) {
     await file.delete().catch(() => undefined);
     throw new HttpsError("invalid-argument", "画像の形式または大きさが正しくありません");
   }
@@ -2065,5 +2118,346 @@ export const cleanupBestiePhotos = onSchedule(
     }
 
     logger.info("ふたりのノートの古い写真を削除", { oldest, removedDays, removedFiles });
+  },
+);
+
+// ============================================================================
+// App Store のサブスクリプション（ライト・プレミアム）
+// ============================================================================
+// 💡 仕組み
+//   ・アプリで購入 → verifyApplePurchase に「取引ID」が届く
+//   ・サーバーが Apple（App Store Server API）に直接問い合わせて、本物の契約か確かめる
+//     （アプリから送られた内容は信用しない。Apple から返ってきた内容だけを使う）
+//   ・契約が有効なら users/{uid}.plan を light / premium にする（planSource = "apple"）
+//   ・更新・解約・返金：Apple からの通知（appleServerNotification）と、
+//     1時間ごとの確認（refreshAppleSubscriptions）で反映する
+//   ・1つの Apple ID の契約は、1つの Frendy アカウントだけで使える（apple_subscriptions に記録）
+//
+// 💡 必要な設定（シークレット）
+//   APPLE_IAP_KEY        … App Store Connect で作った「アプリ内課金キー」(.p8) の中身
+//   APPLE_IAP_KEY_ID     … そのキーの「キーID」
+//   APPLE_IAP_ISSUER_ID  … 「発行者ID」(Issuer ID)
+const APPLE_IAP_KEY = defineSecret("APPLE_IAP_KEY");
+const APPLE_IAP_KEY_ID = defineSecret("APPLE_IAP_KEY_ID");
+const APPLE_IAP_ISSUER_ID = defineSecret("APPLE_IAP_ISSUER_ID");
+const APPLE_SECRETS = [APPLE_IAP_KEY, APPLE_IAP_KEY_ID, APPLE_IAP_ISSUER_ID];
+
+const APPLE_BUNDLE_ID = "com.frendyapp.frendy";
+// 商品ID → プラン（アプリの subscription_screen.dart の _kProductIds とそろえる）
+const APPLE_PRODUCT_PLANS: Record<string, "light" | "premium"> = {
+  frendy_light_monthly: "light",
+  frendy_premium_monthly: "premium",
+};
+const APPLE_API_HOSTS = {
+  Production: "https://api.storekit.itunes.apple.com",
+  Sandbox: "https://api.storekit-sandbox.itunes.apple.com",
+} as const;
+const TRANSACTION_ID_RE = /^[0-9]{1,40}$/;
+
+const b64url = (buf: Buffer | string) =>
+  Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+
+// App Store Server API に送る「通行証」(JWT, ES256)
+function appleApiToken(): string {
+  const header = { alg: "ES256", kid: APPLE_IAP_KEY_ID.value().trim(), typ: "JWT" };
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    iss: APPLE_IAP_ISSUER_ID.value().trim(),
+    iat: now,
+    exp: now + 20 * 60,
+    aud: "appstoreconnect-v1",
+    bid: APPLE_BUNDLE_ID,
+  };
+  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
+  const sig = createSign("SHA256")
+    .update(input)
+    .sign({ key: APPLE_IAP_KEY.value(), dsaEncoding: "ieee-p1363" });
+  return `${input}.${b64url(sig)}`;
+}
+
+// Apple から返ってきた「署名つきデータ」(JWS) の中身を読む
+// 💡 Apple の API から直接受け取ったものだけに使う（通信は HTTPS で Apple と直接つながっている）
+function decodeJws(jws: unknown): Record<string, unknown> {
+  if (typeof jws !== "string") return {};
+  const part = jws.split(".")[1];
+  if (!part) return {};
+  try {
+    return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+  } catch {
+    return {};
+  }
+}
+
+type AppleSub = {
+  originalTransactionId: string;
+  productId: string;
+  plan: "light" | "premium" | null;
+  status: number; // 1:有効 2:期限切れ 3:支払いの再試行中 4:猶予期間 5:返金・取り消し
+  expiresMs: number;
+  environment: string;
+};
+
+// 取引IDから、その人の Frendy のサブスク全部の状態を Apple に聞く
+async function fetchAppleSubs(transactionId: string): Promise<AppleSub[]> {
+  const token = appleApiToken();
+  for (const env of ["Production", "Sandbox"] as const) {
+    const res = await fetch(
+      `${APPLE_API_HOSTS[env]}/inApps/v1/subscriptions/${encodeURIComponent(transactionId)}`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) },
+    );
+    // 💡 本番で見つからなければ、テスト用（Sandbox）で探す
+    if (res.status === 404 || res.status === 400) continue;
+    if (!res.ok) {
+      logger.error("App Store Server API エラー", { status: res.status, body: await res.text() });
+      throw new HttpsError("unavailable", "App Store に接続できませんでした。時間をおいてお試しください。");
+    }
+    const body = (await res.json()) as {
+      bundleId?: string;
+      environment?: string;
+      data?: { lastTransactions?: { originalTransactionId?: string; status?: number; signedTransactionInfo?: string }[] }[];
+    };
+    if (body.bundleId !== APPLE_BUNDLE_ID) {
+      throw new HttpsError("invalid-argument", "このアプリの購入ではありません");
+    }
+    const subs: AppleSub[] = [];
+    for (const group of body.data ?? []) {
+      for (const lt of group.lastTransactions ?? []) {
+        const info = decodeJws(lt.signedTransactionInfo);
+        const productId = typeof info.productId === "string" ? info.productId : "";
+        const otid = String(lt.originalTransactionId ?? info.originalTransactionId ?? "");
+        if (!otid) continue;
+        subs.push({
+          originalTransactionId: otid,
+          productId,
+          plan: APPLE_PRODUCT_PLANS[productId] ?? null,
+          status: typeof lt.status === "number" ? lt.status : 0,
+          expiresMs: typeof info.expiresDate === "number" ? info.expiresDate : 0,
+          environment: body.environment ?? env,
+        });
+      }
+    }
+    return subs;
+  }
+  throw new HttpsError("invalid-argument", "購入が見つかりませんでした");
+}
+
+const isActiveStatus = (s: number) => s === 1 || s === 4;
+
+// 次に Apple に確認しに行く時刻（有効：期限の少しあと / 支払い再試行中：6時間後 / 終了：もう見ない）
+function nextCheckOf(sub: AppleSub): Timestamp | FieldValue {
+  if (isActiveStatus(sub.status) && sub.expiresMs > 0) {
+    return Timestamp.fromMillis(Math.max(sub.expiresMs, Date.now()) + 10 * 60 * 1000);
+  }
+  if (sub.status === 3) return Timestamp.fromMillis(Date.now() + 6 * 60 * 60 * 1000);
+  return FieldValue.delete();
+}
+
+// users/{uid} のプランに、App Store の契約を反映する（トランザクションの中で使う）
+//   applePlan … 有効な契約のプラン（なければ null ＝ 契約なし）
+function applyApplePlan(
+  tx: Transaction,
+  user: DocumentSnapshot,
+  applePlan: "light" | "premium" | null,
+  expiresMs: number,
+): string {
+  const plan = typeof user.get("plan") === "string" ? (user.get("plan") as string) : "free";
+  const source = user.get("planSource");
+  const expires = user.get("planExpiresAt");
+  const inTrial = source === "trial" && expires instanceof Timestamp && expires.toMillis() > Date.now();
+
+  if (inTrial) {
+    if (applePlan && rankOf(applePlan) >= rankOf(plan)) {
+      // 無料体験より上か同じプランを買った → 体験を終わらせて、買ったプランにする
+      tx.update(user.ref, {
+        plan: applePlan,
+        planSource: "apple",
+        planExpiresAt: Timestamp.fromMillis(expiresMs),
+        planBeforeTrial: FieldValue.delete(),
+        planSourceBeforeTrial: FieldValue.delete(),
+      });
+      return applePlan;
+    }
+    // 無料体験のほうが上 → 体験はそのまま。終わったら買ったプランに戻るようにする
+    tx.update(user.ref, {
+      planBeforeTrial: applePlan ?? "free",
+      planSourceBeforeTrial: applePlan ? "apple" : FieldValue.delete(),
+    });
+    return plan;
+  }
+
+  if (applePlan) {
+    tx.update(user.ref, {
+      plan: applePlan,
+      planSource: "apple",
+      planExpiresAt: Timestamp.fromMillis(expiresMs),
+      planBeforeTrial: FieldValue.delete(),
+      planSourceBeforeTrial: FieldValue.delete(),
+    });
+    return applePlan;
+  }
+
+  // 契約が終わった
+  if (source === "apple" || source === "trial") {
+    tx.update(user.ref, {
+      plan: "free",
+      planSource: FieldValue.delete(),
+      planExpiresAt: FieldValue.delete(),
+      planBeforeTrial: FieldValue.delete(),
+      planSourceBeforeTrial: FieldValue.delete(),
+    });
+    return "free";
+  }
+  return plan;
+}
+
+// Apple から聞いた状態を保存し、ユーザーのプランに反映する
+//   claimUid … アプリから呼ばれたときの本人（通知・定期確認のときは null）
+async function syncAppleSubs(subs: AppleSub[], claimUid: string | null): Promise<string | null> {
+  if (subs.length === 0) return null;
+  return db.runTransaction(async (tx) => {
+    const refs = subs.map((s) => db.collection("apple_subscriptions").doc(s.originalTransactionId));
+    const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+
+    // この契約を使っている Frendy アカウント
+    let uid: string | null = null;
+    for (const snap of snaps) {
+      const owner = snap.get("uid");
+      if (typeof owner === "string" && owner) {
+        if (claimUid && owner !== claimUid) {
+          // 💡 前の持ち主が退会していれば、新しいアカウントで使ってよい
+          const ownerSnap = await tx.get(userRef(owner));
+          if (ownerSnap.exists) {
+            throw new HttpsError(
+              "failed-precondition",
+              "この Apple ID の購入は、別の Frendy アカウントで使われています",
+            );
+          }
+          continue;
+        }
+        uid = owner;
+      }
+    }
+    uid = claimUid ?? uid;
+    if (!uid) return null; // まだ誰のものでもない（アプリで購入確認される前の通知など）
+
+    const userSnap = await tx.get(userRef(uid));
+
+    // 有効な契約のうち、いちばん上のプラン
+    let best: AppleSub | null = null;
+    for (const s of subs) {
+      if (!s.plan || !isActiveStatus(s.status)) continue;
+      if (!best || rankOf(s.plan) > rankOf(best.plan)) best = s;
+    }
+
+    subs.forEach((s, i) => {
+      tx.set(refs[i], {
+        uid,
+        productId: s.productId,
+        status: s.status,
+        expiresAt: s.expiresMs ? Timestamp.fromMillis(s.expiresMs) : null,
+        environment: s.environment,
+        checkAt: nextCheckOf(s),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
+
+    if (!userSnap.exists) return null;
+    return applyApplePlan(tx, userSnap, best?.plan ?? null, best?.expiresMs ?? 0);
+  });
+}
+
+// アプリで購入・復元したときに呼ぶ
+export const verifyApplePurchase = onCall({ ...OPTS, secrets: APPLE_SECRETS }, async (req) => {
+  const uid = authUid(req);
+  const transactionId = String((req.data as Record<string, unknown> | null)?.transactionId ?? "");
+  if (!TRANSACTION_ID_RE.test(transactionId)) {
+    throw new HttpsError("invalid-argument", "購入の情報が正しくありません");
+  }
+  const subs = await fetchAppleSubs(transactionId);
+  const plan = await syncAppleSubs(subs, uid);
+  logger.info("App Store の購入を反映しました", { uid, plan });
+  return { plan: plan ?? "free" };
+});
+
+// App Store からの通知（更新・解約・返金など）
+// 💡 App Store Connect の「App Store サーバー通知」にこの関数のURLを登録する（Version 2）
+// 💡 通知の中身は「きっかけ」としてだけ使い、本当の状態は必ず Apple の API に聞き直す
+//    （だれかが偽の通知を送ってきても、プランが勝手に変わることはない）
+export const appleServerNotification = onRequest(
+  { secrets: APPLE_SECRETS, maxInstances: 10 },
+  async (req, res) => {
+    try {
+      if (req.method !== "POST") {
+        res.status(405).send("");
+        return;
+      }
+      const payload = decodeJws((req.body as Record<string, unknown> | undefined)?.signedPayload);
+      const data = (payload.data ?? {}) as Record<string, unknown>;
+      if (data.bundleId !== APPLE_BUNDLE_ID) {
+        res.status(200).send("");
+        return;
+      }
+      const info = decodeJws(data.signedTransactionInfo);
+      const transactionId = String(info.transactionId ?? info.originalTransactionId ?? "");
+      if (TRANSACTION_ID_RE.test(transactionId)) {
+        const subs = await fetchAppleSubs(transactionId);
+        await syncAppleSubs(subs, null);
+        logger.info("App Store の通知を反映しました", { type: payload.notificationType });
+      }
+      res.status(200).send("");
+    } catch (e) {
+      logger.error("App Store の通知の処理エラー", e);
+      // 💡 500 を返すと Apple があとでもう一度送ってくれる
+      res.status(500).send("");
+    }
+  },
+);
+
+// 1時間ごとに、期限が来た契約を Apple に確認する（通知が届かなかったときの保険）
+export const refreshAppleSubscriptions = onSchedule(
+  { schedule: "every 60 minutes", timeZone: "Asia/Tokyo", secrets: APPLE_SECRETS },
+  async () => {
+    const snap = await db
+      .collection("apple_subscriptions")
+      .where("checkAt", "<=", Timestamp.now())
+      .limit(200)
+      .get();
+    for (const doc of snap.docs) {
+      try {
+        const subs = await fetchAppleSubs(doc.id);
+        await syncAppleSubs(subs, null);
+      } catch (e) {
+        logger.error("サブスクの確認エラー", { id: doc.id, e });
+      }
+    }
+    if (!snap.empty) logger.info("サブスクを確認しました", { count: snap.size });
+  },
+);
+
+// ============================================================================
+// 🔒 旧方式の配列の片付け
+//   以前は users/{uid} の中に friends / likes / likedBy / footprints / blockedBy の
+//   配列を持っていた。users/{uid} はログインしている人なら誰でも読めるため、
+//   残っていると「誰が誰をいいね・足跡・ブロックしたか」が他人に見えてしまう
+//   （有料プランの「いいねした人」「足跡」もお金を払わずに見られてしまう）。
+//   今のアプリはサブコレクションを使っているので、配列は1日1回まとめて消す。
+// ============================================================================
+export const cleanupLegacyArrays = onSchedule(
+  { schedule: "15 4 * * *", timeZone: "Asia/Tokyo", timeoutSeconds: 540 },
+  async () => {
+    let total = 0;
+    for (const field of LEGACY_ARRAY_FIELDS) {
+      for (let round = 0; round < 50; round++) {
+        // 💡 orderBy(field) は「その項目があるドキュメント」だけを返す
+        const snap = await db.collection("users").orderBy(field).select().limit(400).get();
+        if (snap.empty) break;
+        const batch = db.batch();
+        for (const doc of snap.docs) batch.update(doc.ref, { [field]: FieldValue.delete() });
+        await batch.commit();
+        total += snap.size;
+        if (snap.size < 400) break;
+      }
+    }
+    if (total > 0) logger.info("旧方式の配列を消しました", { total });
   },
 );

@@ -30,7 +30,8 @@ const String _kFunctionsRegion = 'asia-northeast1';
 const int _kPageSize = 30;
 const int _kMaxLoaded = 2000; // 1つの画面で読み込むメッセージの上限
 const int _kMaxLength = 1000; // 1通の最大文字数（ルールと同じ）
-const Duration _kSendInterval = Duration(milliseconds: 700); // 連打防止
+// 連打防止（ルールでも「前の送信から1秒以上」を確認している。少し余裕をもたせる）
+const Duration _kSendInterval = Duration(milliseconds: 1100);
 const Duration _kNetworkTimeout = Duration(seconds: 20);
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
@@ -93,6 +94,9 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
   // 仲良しのお願いに返事をしている途中のメッセージ（連打防止）
   final Set<String> _respondingIds = {};
 
+  // 💡 相手の最新の名前（前の画面から渡された名前は、古いことがある）
+  late String _peerName = widget.userName;
+
   @override
   void initState() {
     super.initState();
@@ -113,6 +117,23 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
     }
 
     _checkMyAgeVerification();
+    _loadPeerName();
+  }
+
+  // 相手の最新の名前を読む（名前を変えた人でも、今の名前で表示する）
+  Future<void> _loadPeerName() async {
+    try {
+      final doc = await _db
+          .collection('users')
+          .doc(widget.peerId)
+          .get()
+          .timeout(_kNetworkTimeout);
+      final name = doc.data()?['name'];
+      if (!mounted || name is! String || name.trim().isEmpty) return;
+      setState(() => _peerName = name.trim());
+    } catch (e) {
+      debugPrint('相手の名前の読み込みエラー: $e');
+    }
   }
 
   @override
@@ -355,11 +376,19 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
 
     try {
       // 💡 オフラインでも端末に一時保存され、つながった時に自動で送られる
-      await _roomRef.collection('messages').add({
+      // 🔒 連投防止：メッセージと一緒に rate_limits/{自分}.lastMessageAt を「今」にする。
+      //    ルールで「前の送信から1秒以上あいているか」を確認するので、
+      //    改造アプリで大量に送ろうとしても止まる
+      final batch = _db.batch();
+      batch.set(_db.collection('rate_limits').doc(_myId), {
+        'lastMessageAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      batch.set(_roomRef.collection('messages').doc(), {
         'text': text,
         'senderId': _myId,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await batch.commit();
     } on FirebaseException catch (e) {
       debugPrint('送信エラー: ${e.code} ${e.message}');
       if (!mounted) return;
@@ -367,7 +396,7 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
       if (_controller.text.isEmpty) _controller.text = text;
       _toast(
         e.code == 'permission-denied'
-            ? 'このメッセージは送信できません（ブロック・利用制限・禁止の言葉などが原因の可能性があります）'
+            ? 'このメッセージは送信できません（送信の間隔が短すぎる・ブロック・利用制限・禁止の言葉などが原因の可能性があります）'
             : '送信に失敗しました。もう一度お試しください',
       );
     }
@@ -494,7 +523,7 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           title: Text(
-            widget.userName,
+            _peerName,
             style: const TextStyle(
               color: Colors.black,
               fontSize: 17,
@@ -801,7 +830,7 @@ class _TalkScreenState extends State<TalkScreen> with WidgetsBindingObserver {
         MaterialPageRoute(
           builder: (_) => BestieNoteScreen(
             peerId: widget.peerId,
-            peerName: widget.userName,
+            peerName: _peerName,
             peerImageUrl: widget.peerImageUrl,
           ),
         ),

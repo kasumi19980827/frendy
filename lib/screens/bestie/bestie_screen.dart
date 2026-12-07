@@ -49,17 +49,31 @@ class _Friend {
   final String name;
   final String imageUrl;
 
-  factory _Friend.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final d = doc.data();
+  factory _Friend.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
+      _Friend.fromMap(doc.id, doc.data());
+
+  // 💡 写真は「thumbnailUrl」→ なければ「imageUrls の1枚目」の順で使う
+  //    （友達一覧の画面と同じ読み取り方）
+  factory _Friend.fromMap(String id, Map<String, dynamic> d) {
     final rawName = d['name'];
-    final rawImage = d['thumbnailUrl'];
+    String url = '';
+    final thumb = d['thumbnailUrl'];
+    final images = d['imageUrls'];
+    if (thumb is String && thumb.isNotEmpty) {
+      url = thumb;
+    } else if (images is List && images.isNotEmpty && images.first is String) {
+      url = images.first as String;
+    }
+    if (!url.startsWith('https://')) url = '';
     return _Friend(
-      doc.id,
+      id,
       rawName is String && rawName.trim().isNotEmpty ? rawName.trim() : 'ユーザー',
-      rawImage is String && rawImage.startsWith('https://') ? rawImage : '',
+      url,
     );
   }
 }
+
+const int _kWhereInLimit = 30; // Firestore whereIn の上限
 
 class BestieScreen extends StatefulWidget {
   const BestieScreen({super.key});
@@ -131,6 +145,40 @@ class _BestieScreenState extends State<BestieScreen> {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // 💡 最新のプロフィール（名前・写真）を読む
+  //   友達一覧（friends）に入っている写真は「友達になったときのもの」なので、
+  //   そのあと写真を変えた人は、古い写真（もう消えたファイル）になって表示されない。
+  //   そこで、友達一覧の画面と同じように users/{友達のID} から最新の情報を読む。
+  // --------------------------------------------------------------------------
+  final Map<String, _Friend> _profiles = {};
+  final Set<String> _requested = {};
+
+  Future<void> _loadProfiles(List<String> ids) async {
+    final need = ids.where((id) => !_requested.contains(id)).toList();
+    if (need.isEmpty) return;
+    _requested.addAll(need);
+    for (var i = 0; i < need.length; i += _kWhereInLimit) {
+      final chunk = need.sublist(i, math.min(i + _kWhereInLimit, need.length));
+      try {
+        final snap = await _db
+            .collection('users')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get()
+            .timeout(const Duration(seconds: 15));
+        if (!mounted) return;
+        setState(() {
+          for (final doc in snap.docs) {
+            _profiles[doc.id] = _Friend.fromMap(doc.id, doc.data());
+          }
+        });
+      } catch (e) {
+        debugPrint('仲良しのプロフィール読み込みエラー: $e');
+        _requested.removeAll(chunk); // 次に開いたときにもう一度読む
+      }
+    }
+  }
+
   List<String> _idsOf(DocumentSnapshot<Map<String, dynamic>>? snap) {
     final raw = snap?.data()?['ids'];
     return raw is List ? raw.whereType<String>().toList() : <String>[];
@@ -183,13 +231,23 @@ class _BestieScreenState extends State<BestieScreen> {
                             const <
                               QueryDocumentSnapshot<Map<String, dynamic>>
                             >[])
-                      doc.id: _Friend.fromDoc(doc),
+                      // 💡 最新のプロフィールが読めていればそちらを使う
+                      doc.id: _profiles[doc.id] ?? _Friend.fromDoc(doc),
                   };
+                  final bestieIds = _idsOf(bestiesSnap.data);
                   // 💡 友達を解除した人は表示しない
                   final besties = [
-                    for (final id in _idsOf(bestiesSnap.data))
+                    for (final id in bestieIds)
                       if (friends[id] != null) friends[id]!,
                   ];
+
+                  // 最新のプロフィールを読む（仲良し → ほかの友達 の順）
+                  if (!loading) {
+                    _loadProfiles([
+                      ...besties.map((b) => b.id),
+                      ...friends.keys.where((id) => !bestieIds.contains(id)),
+                    ]);
+                  }
 
                   return _buildBook(
                     loading: loading,

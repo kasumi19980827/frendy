@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/screens/settings/privacy_policy_screen.dart';
 import 'package:matching_app/screens/settings/terms_of_service_screen.dart';
@@ -14,24 +16,27 @@ import 'package:url_launcher/url_launcher.dart';
 // ============================================================================
 // メンバーシッププラン（サブスクリプション管理）
 //
-// 💡 現在の状態
-//  ・plan は「サーバーだけが書き換えられる」項目（セキュリティルールで保護済み）。
-//    以前のようにアプリから plan を書き換えて、お金を払わずに有料プランに
-//    なることはできない。
-//  ・本物の課金（App Store / Google Play）はまだ組み込んでいない。
-//    そのため「〇〇プランにする」ボタンは、今は「準備中」の案内を出すだけ。
-//
-// 💡 本物の課金を組み込むときの流れ（次の作業）
-//  1. App Store Connect / Google Play Console で4つの商品を登録
-//  2. in_app_purchase パッケージで購入
-//  3. Cloud Functions でレシート（購入証明）を検証し、サーバーが plan を書き換える
+// 💡 課金の流れ（iPhone）
+//  1. 「〇〇プランにする」→ in_app_purchase で App Store の購入画面を出す
+//  2. 購入できたら、サーバー（verifyApplePurchase）に「取引ID」を送る
+//  3. サーバーが Apple（App Store Server API）に直接問い合わせて本物か確かめ、
+//     users/{自分}.plan を書き換える（plan はサーバーだけが書き換えられる）
 //  4. この画面は users/{自分} を監視しているので、plan が変われば自動で表示が変わる
+//  ・更新・解約・返金は、Apple からの通知（appleServerNotification）と
+//    1時間ごとの確認（refreshAppleSubscriptions）でサーバーが反映する
 //
 // 💡 5万人規模：この画面が読むのは自分のドキュメント1件だけ（変化があったときだけ通知）
 // ============================================================================
 
-// ⚠️ 本物の課金を組み込んだら true にする
-const bool _kPurchaseAvailable = false;
+// 💡 今は iPhone だけ購入できる（Android は Google Play の準備ができてから）
+bool get _kPurchaseAvailable => !kIsWeb && Platform.isIOS;
+
+// App Store Connect で作った商品ID（あとから変えられないので、そろえること）
+const Map<String, String> _kProductIds = {
+  'light': 'frendy_light_monthly',
+  'premium': 'frendy_premium_monthly',
+};
+const String _kFunctionsRegion = 'asia-northeast1';
 
 class _Feature {
   const _Feature(this.title, this.desc);
@@ -56,7 +61,7 @@ class _Plan {
   final bool isPopular;
 }
 
-// 💡 料金プラン（2026年11月26日改定：スタンダードを廃止、プレミアムを480円に）
+// 💡 料金プラン（2026年11月26日改定：スタンダードを廃止、プレミアムを500円に）
 //    サーバー側の判定（index.ts の TALK_LIMITS・LOCKED_PLANS・BESTIE_PHOTO_LIMITS）、
 //    特商法表記・Frendyの説明・ヘルプと必ずそろえること
 final List<_Plan> _plans = [
@@ -73,7 +78,7 @@ final List<_Plan> _plans = [
   _Plan(
     id: 'light',
     name: 'ライト',
-    price: 250,
+    price: 300,
     color: Color(0xFFFF9800),
     features: [
       _Feature('メッセージ最大15人／月', '最大15人の気になる相手と会話を始めることができます。'),
@@ -85,7 +90,7 @@ final List<_Plan> _plans = [
   _Plan(
     id: 'premium',
     name: 'プレミアム',
-    price: 480,
+    price: 500,
     color: AppColors.point,
     isPopular: true,
     features: [
@@ -132,16 +137,172 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   bool _isLoadingPlan = true;
   bool _initialSelectionDone = false;
 
+  // --- 課金 ---
+  final InAppPurchase _iap = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
+  final Map<String, ProductDetails> _products = {}; // 商品ID → 商品
+  bool _purchasing = false; // 購入・確認の途中か（ボタンを押せなくする）
+
   @override
   void initState() {
     super.initState();
     _listenPlan();
+    if (_kPurchaseAvailable) {
+      // 💡 購入の結果は、この stream に届く（前回の途中の購入も、ここに届く）
+      _purchaseSub = _iap.purchaseStream.listen(
+        _onPurchaseUpdates,
+        onError: (Object e) => debugPrint('購入の受け取りエラー: $e'),
+      );
+      _loadProducts();
+    }
   }
 
   @override
   void dispose() {
     _planSub?.cancel();
+    _purchaseSub?.cancel();
     super.dispose();
+  }
+
+  // ==========================================================================
+  // 課金
+  // ==========================================================================
+
+  void _toast(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: isError ? Colors.redAccent : null,
+        ),
+      );
+  }
+
+  // App Store から商品（ライト・プレミアム）を読み込む
+  Future<void> _loadProducts() async {
+    try {
+      if (!await _iap.isAvailable()) {
+        debugPrint('App Store に接続できません');
+        return;
+      }
+      final res = await _iap.queryProductDetails(_kProductIds.values.toSet());
+      if (res.notFoundIDs.isNotEmpty) {
+        debugPrint('見つからない商品ID: ${res.notFoundIDs}');
+      }
+      if (!mounted) return;
+      setState(() {
+        for (final p in res.productDetails) {
+          _products[p.id] = p;
+        }
+      });
+    } catch (e) {
+      debugPrint('商品の読み込みエラー: $e');
+    }
+  }
+
+  // 購入画面を出す
+  Future<void> _buy(_Plan plan) async {
+    final productId = _kProductIds[plan.id];
+    final product = productId == null ? null : _products[productId];
+    if (product == null) {
+      _toast('App Store に接続できませんでした。時間をおいてお試しください。', isError: true);
+      _loadProducts();
+      return;
+    }
+    setState(() => _purchasing = true);
+    try {
+      // 💡 サブスクも buyNonConsumable で買う（in_app_purchase の決まり）
+      await _iap.buyNonConsumable(
+        purchaseParam: PurchaseParam(productDetails: product),
+      );
+      // 結果は _onPurchaseUpdates に届く
+    } catch (e) {
+      debugPrint('購入の開始エラー: $e');
+      if (mounted) setState(() => _purchasing = false);
+      _toast('購入を始められませんでした。もう一度お試しください。', isError: true);
+    }
+  }
+
+  // 購入を復元する（機種変更・アプリの入れ直しのあと）
+  Future<void> _restore() async {
+    setState(() => _purchasing = true);
+    try {
+      await _iap.restorePurchases();
+      _toast('購入の確認をしました。プランが戻らないときは、少し待ってから開き直してください。');
+    } catch (e) {
+      debugPrint('復元エラー: $e');
+      _toast('復元できませんでした。もう一度お試しください。', isError: true);
+    } finally {
+      if (mounted) setState(() => _purchasing = false);
+    }
+  }
+
+  Future<void> _onPurchaseUpdates(List<PurchaseDetails> list) async {
+    for (final p in list) {
+      switch (p.status) {
+        case PurchaseStatus.pending:
+          if (mounted) setState(() => _purchasing = true);
+          continue;
+        case PurchaseStatus.canceled:
+          if (mounted) setState(() => _purchasing = false);
+          break;
+        case PurchaseStatus.error:
+          if (mounted) setState(() => _purchasing = false);
+          _toast('購入できませんでした。もう一度お試しください。', isError: true);
+          break;
+        case PurchaseStatus.purchased:
+        case PurchaseStatus.restored:
+          final done = await _verifyOnServer(p);
+          if (!done) continue; // 💡 確認できなかったら完了にしない（次回もう一度届く）
+          break;
+      }
+      if (p.pendingCompletePurchase) {
+        try {
+          await _iap.completePurchase(p);
+        } catch (e) {
+          debugPrint('購入の完了エラー: $e');
+        }
+      }
+    }
+  }
+
+  // サーバーで本物の購入か確かめて、プランを反映してもらう
+  // 戻り値：この購入を「完了」にしてよいか
+  Future<bool> _verifyOnServer(PurchaseDetails p) async {
+    final transactionId = p.purchaseID;
+    if (transactionId == null || transactionId.isEmpty) return true;
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: _kFunctionsRegion)
+          .httpsCallable('verifyApplePurchase')
+          .call({'transactionId': transactionId})
+          .timeout(const Duration(seconds: 30));
+      final data = res.data is Map ? res.data as Map : const {};
+      final plan = data['plan'];
+      if (p.status == PurchaseStatus.purchased &&
+          plan is String &&
+          plan != 'free') {
+        _toast('${_planNameOf(plan)}プランになりました！ありがとうございます');
+      }
+      return true;
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint('購入の確認エラー: ${e.code}');
+      // 💡 別のアカウントで使われている購入など、何度やっても同じ結果になるものは完了にする
+      if (e.code == 'failed-precondition' || e.code == 'invalid-argument') {
+        _toast(e.message ?? '購入を反映できませんでした。', isError: true);
+        return true;
+      }
+      _toast('購入の確認に失敗しました。通信状況を確認して、もう一度この画面を開いてください。', isError: true);
+      return false;
+    } catch (e) {
+      debugPrint('購入の確認エラー: ${e.runtimeType}');
+      _toast('購入の確認に失敗しました。通信状況を確認して、もう一度この画面を開いてください。', isError: true);
+      return false;
+    } finally {
+      if (mounted) setState(() => _purchasing = false);
+    }
   }
 
   // 💡 自分のプランを監視する。購入後にサーバーが plan を書き換えると、自動で表示が変わる
@@ -223,17 +384,19 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   void _onPlanButtonPressed(_Plan selected) {
-    // 有料プランからフリーに戻す・別の有料プランに変える場合は、ストア側で行う
-    // （無料体験中の人は、ストアでの手続きは不要）
-    if (_isPaid) {
+    // 有料プランからフリーに戻す（解約）は、ストアの管理画面で行う
+    if (_isPaid && selected.id == 'free') {
       _showStoreManageDialog(selected);
       return;
     }
+    if (selected.id == 'free') return;
     if (!_kPurchaseAvailable) {
       _showComingSoonDialog();
       return;
     }
-    // TODO: 本物の課金を組み込んだら、ここで購入処理を呼ぶ
+    // 💡 ライト ⇄ プレミアムの変更も、そのまま購入画面から行える
+    //    （同じグループの商品なので、App Store が自動で切り替えてくれる）
+    _buy(selected);
   }
 
   void _showComingSoonDialog() {
@@ -246,11 +409,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         content: Text(
-          kDebugMode
-              ? '有料プランの購入機能は準備中です。\n\n'
-                    '【開発者向け】テストするときは、Firebase コンソールの users → 自分のID → plan を '
-                    'light / premium に書き換えてください。'
-              : '有料プランの購入機能は、ただいま準備中です。\n公開まで今しばらくお待ちください。',
+          'この端末では、有料プランの購入はただいま準備中です。\n公開まで今しばらくお待ちください。',
           style: const TextStyle(height: 1.5),
         ),
         actions: [
@@ -383,7 +542,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     // 💡 解約の手順は、プランに関係なく常に表示しておく
                     _buildCancelGuide(),
 
-                    const SizedBox(height: 40),
+                    // 💡 Appleの審査で必須：「購入を復元」ボタン
+                    if (_kPurchaseAvailable) ...[
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: _purchasing ? null : _restore,
+                        child: const Text(
+                          '購入を復元する',
+                          style: TextStyle(
+                            fontSize: 13,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 32),
                     _buildFooter(),
                     const SizedBox(height: 16),
                   ],
@@ -553,7 +727,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       width: double.infinity,
       height: 56,
       child: ElevatedButton(
-        onPressed: isCurrent ? null : () => _onPlanButtonPressed(selected),
+        onPressed: isCurrent || _purchasing
+            ? null
+            : () => _onPlanButtonPressed(selected),
         style: ElevatedButton.styleFrom(
           backgroundColor: selected.id == 'free'
               ? Colors.grey[600]
@@ -566,10 +742,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             borderRadius: BorderRadius.circular(28),
           ),
         ),
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
+        child: _purchasing && !isCurrent
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: Colors.white,
+                ),
+              )
+            : Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
       ),
     );
   }

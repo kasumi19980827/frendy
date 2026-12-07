@@ -309,6 +309,7 @@ class _EmailVerificationPendingScreenState
     final bool canResend =
         !_isSending && _cooldownSeconds == 0 && !_isLockedOut;
     final String? email = FirebaseAuth.instance.currentUser?.email;
+    final Color point = AppColors.point;
 
     // 💡 戻るボタン・スワイプで戻ろうとした場合は、ログアウトの確認を出す
     //    （ログインしたままログイン画面に戻ると、状態がちぐはぐになるため）
@@ -317,119 +318,172 @@ class _EmailVerificationPendingScreenState
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && !_isSigningOut) _showSignOutDialog();
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('メール認証'),
-          automaticallyImplyLeading: false,
-          actions: [
-            IconButton(
-              tooltip: 'ログアウト',
-              icon: _isSigningOut
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.logout),
-              onPressed: _isSigningOut ? null : _showSignOutDialog,
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: MediaQuery.sizeOf(context).height * 0.7,
+      // 💡 PatternBackground はいつも同じ形で使う（着せ替えの背景を出す）
+      child: PatternBackground(
+        child: Scaffold(
+          backgroundColor: AppColors.scaffoldBg,
+          appBar: AppBar(
+            backgroundColor: AppColors.appbarBg,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            elevation: 0,
+            centerTitle: true,
+            automaticallyImplyLeading: false,
+            title: Text(
+              'メール認証',
+              style: TextStyle(
+                color: AppColors.appbarText,
+                fontWeight: FontWeight.bold,
+                fontSize: 17,
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.mark_email_read_outlined,
-                    size: 100,
-                    color: AppColors.point,
-                  ),
-                  const SizedBox(height: 24),
-                  const Text(
-                    '確認メールを送信しました',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'ログアウト',
+                icon: _isSigningOut
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(Icons.logout, color: AppColors.appbarText),
+                onPressed: _isSigningOut ? null : _showSignOutDialog,
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: MediaQuery.sizeOf(context).height * 0.7,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _WhiteCard(
+                      padding: const EdgeInsets.fromLTRB(22, 32, 22, 20),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 110,
+                            height: 110,
+                            decoration: BoxDecoration(
+                              color: point.withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.mark_email_read_outlined,
+                              size: 56,
+                              color: point,
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          const Text(
+                            '確認メールを送信しました',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              color: _kNavy,
+                            ),
+                          ),
 
-                  // 💡 送信先のアドレスを表示して、打ち間違いに気づけるようにする
-                  if (email != null && email.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.point.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        email,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 16),
-                  const Text(
-                    '届いたメール内のリンクをタップして、認証を完了させてください。\n'
-                    '※届かない場合は迷惑メールフォルダもご確認ください。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.black54, height: 1.5),
-                  ),
-                  const SizedBox(height: 32),
-
-                  // 認証チェックボタン
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: (_isChecking || _isSigningOut)
-                          ? null
-                          : () => _checkEmailVerified(),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.point,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 15),
-                      ),
-                      child: _isChecking
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
+                          // 💡 送信先のアドレスを表示して、打ち間違いに気づけるようにする
+                          if (email != null && email.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
                               ),
-                            )
-                          : const Text('認証を完了しました'),
-                    ),
-                  ),
+                              decoration: BoxDecoration(
+                                color: point.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                email,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: _kNavy,
+                                ),
+                              ),
+                            ),
+                          ],
 
-                  const SizedBox(height: 16),
+                          const SizedBox(height: 16),
+                          const Text(
+                            '届いたメール内のリンクをタップして、認証を完了させてください。\n'
+                            '※届かない場合は迷惑メールフォルダもご確認ください。',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: _kText, height: 1.6),
+                          ),
+                          const SizedBox(height: 28),
 
-                  // 再送ボタン（クールダウン中は残り時間を表示）
-                  TextButton(
-                    onPressed: canResend ? _resendEmail : null,
-                    child: Text(_resendButtonLabel()),
-                  ),
+                          // 認証チェックボタン
+                          SizedBox(
+                            width: double.infinity,
+                            height: 54,
+                            child: ElevatedButton(
+                              onPressed: (_isChecking || _isSigningOut)
+                                  ? null
+                                  : () => _checkEmailVerified(),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: point,
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor: Colors.grey[300],
+                                elevation: 0,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: _isChecking
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text(
+                                      '認証を完了しました',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                            ),
+                          ),
 
-                  if (_isLockedOut) ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      '再送回数の上限に達しました。しばらく時間をおいてからお試しください。',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.redAccent, fontSize: 12),
+                          const SizedBox(height: 10),
+
+                          // 再送ボタン（クールダウン中は残り時間を表示）
+                          TextButton(
+                            onPressed: canResend ? _resendEmail : null,
+                            style: TextButton.styleFrom(foregroundColor: point),
+                            child: Text(
+                              _resendButtonLabel(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+
+                          if (_isLockedOut) ...[
+                            const SizedBox(height: 6),
+                            const Text(
+                              '再送回数の上限に達しました。しばらく時間をおいてからお試しください。',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -449,5 +503,40 @@ class _EmailVerificationPendingScreenState
       return '再送まで $time';
     }
     return 'メールを再送する';
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 見た目の部品（ほかの画面とそろえる）
+// ----------------------------------------------------------------------------
+const Color _kNavy = Color(0xFF34507A); // 見出し・名前
+const Color _kText = Color(0xFF4A5A70); // ふつうの文字
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 白い角丸カード（少し透けて、やわらかい影つき）
+class _WhiteCard extends StatelessWidget {
+  const _WhiteCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: _kSoftShadow,
+      ),
+      child: child,
+    );
   }
 }

@@ -36,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // 💡 GoogleSignInはボタンを押すたびに生成するのではなく、使い回す
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     clientId:
-        '982968813521-d13g927ltrui44d8s79fk6ogl7ft5n3o.apps.googleusercontent.com',
+        '982968813521-dusfl98slkhc8r00eluai4v9vff4984e.apps.googleusercontent.com',
   );
 
   // 💡 ブルートフォース対策：ログイン失敗が続いた場合のクールダウン管理
@@ -68,7 +68,8 @@ class _LoginScreenState extends State<LoginScreen> {
   // ==========================================
   bool _validateEmailPassword() {
     final email = _emailController.text.trim();
-    final password = _passwordController.text.trim();
+    // 🔒 パスワードは前後の空白も含めてそのまま使う（勝手に削ると、別のパスワードになる）
+    final password = _passwordController.text;
 
     if (email.isEmpty || password.isEmpty) {
       _showMessage('メールアドレスとパスワードを入力してください。');
@@ -122,14 +123,14 @@ class _LoginScreenState extends State<LoginScreen> {
           )
           .call({'code': code});
     } on FirebaseFunctionsException catch (e) {
-      debugPrint('招待コード登録エラー: ${e.code} ${e.message}');
+      debugPrint('招待コード登録エラー: ${e.code}');
       if (e.code == 'already-exists') return;
       _showMessage(
         '${e.message ?? '招待コードを登録できませんでした'}。'
         'ホームの招待バナーの「詳細」から、もう一度入力できます。',
       );
     } catch (e) {
-      debugPrint('招待コード登録エラー: $e');
+      debugPrint('招待コード登録エラー: ${e.runtimeType}');
       _showMessage('招待コードを登録できませんでした。ホームの招待バナーの「詳細」から、もう一度入力できます。');
     }
   }
@@ -178,7 +179,7 @@ class _LoginScreenState extends State<LoginScreen> {
     // 💡 入力内容は最初に取り出しておく
     //    （途中で画面が自動で差し替えられると、入力欄が破棄されて読めなくなるため）
     final String email = _emailController.text.trim();
-    final String password = _passwordController.text.trim();
+    final String password = _passwordController.text;
     final String? invitationCode = _sanitizedInvitationCode();
 
     try {
@@ -210,7 +211,7 @@ class _LoginScreenState extends State<LoginScreen> {
         try {
           await user.sendEmailVerification().timeout(_authTimeout);
         } catch (e) {
-          debugPrint('確認メール送信エラー: $e');
+          debugPrint('確認メール送信エラー: ${e.runtimeType}');
         }
 
         _showMessage('確認メールを送信しました。');
@@ -222,7 +223,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _showMessage('通信がタイムアウトしました。電波の良い場所でもう一度お試しください。');
     } catch (e) {
       // 💡 Firestoreの保存失敗など、想定外のエラーでも画面が固まらないようにする
-      debugPrint('Auth unexpected error: $e');
+      debugPrint('Auth unexpected error: ${e.runtimeType}');
       _showMessage('エラーが発生しました。もう一度お試しください。');
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -293,7 +294,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } else {
       switch (e.code) {
         case 'email-already-in-use':
-          message = 'このメールアドレスは既に登録されています。ログイン画面からお試しください。';
+          // 🔒 「このメールは登録済み」とはっきり言わない（誰が使っているか調べられないように）
+          message = 'このメールアドレスでは登録できません。すでにアカウントをお持ちの場合は、ログイン画面からお試しください。';
           break;
         case 'weak-password':
           message = 'より強固なパスワードを設定してください。';
@@ -392,7 +394,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } on TimeoutException {
       _showMessage('通信がタイムアウトしました。もう一度お試しください。');
     } catch (e) {
-      debugPrint('Google login error: $e');
+      // 🔒 エラーの中身（メールアドレスなどが入ることがある）はログに出さない
+      debugPrint('Google login error: ${e.runtimeType}');
       _showMessage(
         'Googleログインに失敗しました。もう一度お試しください。',
         backgroundColor: Colors.redAccent,
@@ -449,7 +452,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } on TimeoutException {
       _showMessage('通信がタイムアウトしました。もう一度お試しください。');
     } catch (e) {
-      debugPrint('Apple login error: $e');
+      debugPrint('Apple login error: ${e.runtimeType}');
       _showMessage(
         'Appleログインに失敗しました。もう一度お試しください。',
         backgroundColor: Colors.redAccent,
@@ -525,7 +528,7 @@ class _LoginScreenState extends State<LoginScreen> {
           try {
             await user.delete();
           } catch (e) {
-            debugPrint('未登録アカウントの削除エラー: $e');
+            debugPrint('未登録アカウントの削除エラー: ${e.runtimeType}');
           }
         }
         await FirebaseAuth.instance.signOut();
@@ -567,228 +570,388 @@ class _LoginScreenState extends State<LoginScreen> {
   // ==========================================
   // 画面
   // ==========================================
+  // 💡 入力欄の見た目（白っぽい角丸の箱。ほかの画面とそろえる）
+  InputDecoration _fieldDecoration(
+    String label, {
+    String? helper,
+    String? hint,
+    Widget? prefix,
+    Widget? suffix,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      helperText: helper,
+      hintText: hint,
+      prefixIcon: prefix,
+      suffixIcon: suffix,
+      filled: true,
+      fillColor: const Color(0xFFF4F8FC),
+      labelStyle: const TextStyle(color: _kSubText),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: AppColors.point, width: 1.5),
+      ),
+    );
+  }
+
+  // 💡 Google・Apple の白い丸ボタン
+  Widget _socialButton({
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      height: 52,
+      child: OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, color: iconColor),
+        label: Text(
+          label,
+          style: const TextStyle(color: _kNavy, fontWeight: FontWeight.bold),
+        ),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFE2EAF3)),
+          shape: const StadiumBorder(),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isAuthDisabled = _isLoading || _cooldownSeconds > 0;
+    final Color point = AppColors.point;
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(
-          _isLoginMode ? 'ログイン' : '新規アカウント作成',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            color: Colors.black87,
-          ),
-        ),
-        centerTitle: true,
-        backgroundColor: Colors.white,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24.0,
-                    vertical: 24.0,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // 💡 新規登録のときは、招待コードと同意を一番上に置く。
-                      //    メール・Google・Apple のどの方法で登録しても使われる
-                      if (!_isLoginMode) ...[
-                        _buildSignupCommonSection(),
+    // 💡 PatternBackground はいつも同じ形で使う（着せ替えの背景を出す）
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBg,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        // --- いちばん上：frendy のロゴ ---
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'frendy',
+                              style: TextStyle(
+                                fontSize: 44,
+                                height: 1.1,
+                                fontWeight: FontWeight.w800,
+                                fontStyle: FontStyle.italic,
+                                letterSpacing: -0.5,
+                                color: point,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Transform.rotate(
+                              angle: 0.2,
+                              child: Icon(
+                                Icons.favorite_border_rounded,
+                                color: point,
+                                size: 30,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          '好きなことで、友達になろう。',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: _kNavy,
+                          ),
+                        ),
                         const SizedBox(height: 24),
-                      ],
-                      TextField(
-                        controller: _emailController,
-                        decoration: const InputDecoration(
-                          labelText: 'メールアドレス',
-                          border: OutlineInputBorder(),
-                        ),
-                        keyboardType: TextInputType.emailAddress,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        autofillHints: const [AutofillHints.email],
-                        textInputAction: TextInputAction.next,
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _passwordController,
-                        decoration: InputDecoration(
-                          labelText: 'パスワード',
-                          helperText: _isLoginMode
-                              ? null
-                              : '$_minPasswordLength文字以上で入力してください',
-                          border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                            ),
-                            onPressed: () => setState(
-                              () => _obscurePassword = !_obscurePassword,
-                            ),
-                          ),
-                        ),
-                        obscureText: _obscurePassword,
-                        // 💡 パスワードはキーボードの予測変換・自動補完の学習対象から除外する
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        autofillHints: [
-                          _isLoginMode
-                              ? AutofillHints.password
-                              : AutofillHints.newPassword,
-                        ],
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) {
-                          if (!isAuthDisabled) _authAction();
-                        },
-                      ),
 
-                      const SizedBox(height: 24),
-
-                      if (_isLoading)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 24),
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else ...[
-                        if (_cooldownSeconds > 0) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              'ログイン試行が多いため、$_cooldownSeconds秒後に再度お試しください。',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.redAccent,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: ElevatedButton(
-                            onPressed: isAuthDisabled ? null : _authAction,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.bg,
-                              disabledBackgroundColor: Colors.grey[300],
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            child: Text(
-                              _isLoginMode ? 'ログイン' : '新規アカウントを作成する',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _isLoginMode = !_isLoginMode;
-                            _invitationCodeController.clear();
-                            _agreedToTerms = false;
-                          }),
-                          child: Text(
-                            _isLoginMode
-                                ? '新規アカウント作成はこちら'
-                                : '既にアカウントをお持ちの方はこちら',
-                          ),
-                        ),
-
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16.0),
-                          child: Row(
+                        // --- 白いカードの中に入力欄とボタン ---
+                        _WhiteCard(
+                          padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                          child: Column(
                             children: [
-                              Expanded(child: Divider()),
-                              Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 16.0),
-                                child: Text(
-                                  'または',
-                                  style: TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 13,
-                                  ),
+                              Text(
+                                _isLoginMode ? 'ログイン' : '新規アカウント作成',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                  color: _kNavy,
                                 ),
                               ),
-                              Expanded(child: Divider()),
+                              const SizedBox(height: 18),
+
+                              // 💡 新規登録のときは、招待コードと同意を一番上に置く。
+                              //    メール・Google・Apple のどの方法で登録しても使われる
+                              if (!_isLoginMode) ...[
+                                _buildSignupCommonSection(),
+                                const SizedBox(height: 18),
+                              ],
+                              // 💡 新規登録のときは、Google・Apple を先に出す（スクロールしなくても見えるように）
+                              if (!_isLoginMode && !_isLoading) ...[
+                                _socialButton(
+                                  icon: Icons.account_circle,
+                                  iconColor: Colors.redAccent,
+                                  label: _isLoginMode
+                                      ? 'Googleでログイン'
+                                      : 'Googleで新規登録',
+                                  onPressed: isAuthDisabled
+                                      ? null
+                                      : _onGoogleButtonTapped,
+                                ),
+                                const SizedBox(height: 12),
+                                _socialButton(
+                                  icon: Icons.apple,
+                                  iconColor: Colors.black,
+                                  label: _isLoginMode
+                                      ? 'Appleでログイン'
+                                      : 'Appleで新規登録',
+                                  onPressed: isAuthDisabled
+                                      ? null
+                                      : _onAppleButtonTapped,
+                                ),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 10),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Divider(
+                                          color: Color(0xFFE6EEF8),
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        child: Text(
+                                          'または',
+                                          style: TextStyle(
+                                            color: _kSubText,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Divider(
+                                          color: Color(0xFFE6EEF8),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              TextField(
+                                controller: _emailController,
+                                decoration: _fieldDecoration(
+                                  'メールアドレス',
+                                  prefix: const Icon(
+                                    Icons.mail_outline_rounded,
+                                    color: _kSubText,
+                                  ),
+                                ),
+                                style: const TextStyle(color: _kNavy),
+                                keyboardType: TextInputType.emailAddress,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                autofillHints: const [AutofillHints.email],
+                                textInputAction: TextInputAction.next,
+                              ),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: _passwordController,
+                                decoration: _fieldDecoration(
+                                  'パスワード',
+                                  helper: _isLoginMode
+                                      ? null
+                                      : '$_minPasswordLength文字以上で入力してください',
+                                  prefix: const Icon(
+                                    Icons.lock_outline_rounded,
+                                    color: _kSubText,
+                                  ),
+                                  suffix: IconButton(
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_off
+                                          : Icons.visibility,
+                                      color: _kSubText,
+                                    ),
+                                    onPressed: () => setState(
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
+                                    ),
+                                  ),
+                                ),
+                                style: const TextStyle(color: _kNavy),
+                                obscureText: _obscurePassword,
+                                // 💡 パスワードはキーボードの予測変換・自動補完の学習対象から除外する
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                autofillHints: [
+                                  _isLoginMode
+                                      ? AutofillHints.password
+                                      : AutofillHints.newPassword,
+                                ],
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) {
+                                  if (!isAuthDisabled) _authAction();
+                                },
+                              ),
+                              const SizedBox(height: 22),
+
+                              if (_isLoading)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 24,
+                                  ),
+                                  child: Center(
+                                    child: CircularProgressIndicator(
+                                      color: point,
+                                    ),
+                                  ),
+                                )
+                              else ...[
+                                if (_cooldownSeconds > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: Text(
+                                      'ログイン試行が多いため、$_cooldownSeconds秒後に再度お試しください。',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.redAccent,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 54,
+                                  child: ElevatedButton(
+                                    onPressed: isAuthDisabled
+                                        ? null
+                                        : _authAction,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: point,
+                                      foregroundColor: Colors.white,
+                                      disabledBackgroundColor: Colors.grey[300],
+                                      elevation: 0,
+                                      shape: const StadiumBorder(),
+                                    ),
+                                    child: Text(
+                                      _isLoginMode ? 'ログイン' : '新規アカウントを作成する',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _isLoginMode = !_isLoginMode;
+                                    _invitationCodeController.clear();
+                                    _agreedToTerms = false;
+                                  }),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: point,
+                                  ),
+                                  child: Text(
+                                    _isLoginMode
+                                        ? '新規アカウント作成はこちら'
+                                        : '既にアカウントをお持ちの方はこちら',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+
+                                if (_isLoginMode) ...[
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Divider(
+                                            color: Color(0xFFE6EEF8),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                          child: Text(
+                                            'または',
+                                            style: TextStyle(
+                                              color: _kSubText,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Divider(
+                                            color: Color(0xFFE6EEF8),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+
+                                  _socialButton(
+                                    icon: Icons.account_circle,
+                                    iconColor: Colors.redAccent,
+                                    label: _isLoginMode
+                                        ? 'Googleでログイン'
+                                        : 'Googleで新規登録',
+                                    onPressed: isAuthDisabled
+                                        ? null
+                                        : _onGoogleButtonTapped,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _socialButton(
+                                    icon: Icons.apple,
+                                    iconColor: Colors.black,
+                                    label: _isLoginMode
+                                        ? 'Appleでログイン'
+                                        : 'Appleで新規登録',
+                                    onPressed: isAuthDisabled
+                                        ? null
+                                        : _onAppleButtonTapped,
+                                  ),
+                                ],
+                              ],
                             ],
                           ),
                         ),
-
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: OutlinedButton.icon(
-                            onPressed: isAuthDisabled
-                                ? null
-                                : _onGoogleButtonTapped,
-                            icon: const Icon(
-                              Icons.account_circle,
-                              color: Colors.redAccent,
-                            ),
-                            label: Text(
-                              _isLoginMode ? 'Googleでログイン' : 'Googleで新規登録',
-                              style: const TextStyle(
-                                color: Colors.black87,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: Colors.grey[300]!),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: OutlinedButton.icon(
-                            onPressed: isAuthDisabled
-                                ? null
-                                : _onAppleButtonTapped,
-                            icon: const Icon(Icons.apple, color: Colors.black),
-                            label: Text(
-                              _isLoginMode ? 'Appleでログイン' : 'Appleで新規登録',
-                              style: const TextStyle(
-                                color: Colors.black87,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: Colors.grey[300]!),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -798,39 +961,32 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _buildSignupCommonSection() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
       decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey[200]!),
+        color: AppColors.point.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TextField(
             controller: _invitationCodeController,
-            decoration: const InputDecoration(
-              labelText: '友達の招待コード（お持ちの方）',
-              hintText: '例: AB12CD34',
-              border: OutlineInputBorder(),
-              filled: true,
-              fillColor: Colors.white,
-              prefixIcon: Icon(Icons.card_giftcard, color: Colors.orange),
-            ),
+            decoration: _fieldDecoration(
+              '友達の招待コード（お持ちの方）',
+              hint: '例: AB12CD34',
+              prefix: const Icon(Icons.card_giftcard, color: Colors.orange),
+            ).copyWith(fillColor: Colors.white),
+            style: const TextStyle(color: _kNavy),
             textCapitalization: TextCapitalization.characters,
             maxLength: _inviteCodeLength,
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
             ],
           ),
-          Text(
+          const Text(
             'メール・Google・Apple のどの方法で登録しても使えます。'
             'あとから入力する場合は、登録後7日以内にホームの招待バナーの「詳細」から入力できます。',
-            style: TextStyle(
-              fontSize: 11,
-              color: Colors.grey[600],
-              height: 1.5,
-            ),
+            style: TextStyle(fontSize: 11, color: _kSubText, height: 1.5),
           ),
           _buildAgreementCheckbox(),
         ],
@@ -840,7 +996,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // 💡 新規登録時の同意チェック（App Storeの審査でも、利用規約への同意が求められる）
   Widget _buildAgreementCheckbox() {
-    const TextStyle normal = TextStyle(fontSize: 13, color: Colors.black87);
+    const TextStyle normal = TextStyle(fontSize: 13, color: _kText);
     final TextStyle link = TextStyle(
       fontSize: 13,
       color: AppColors.point,
@@ -856,6 +1012,9 @@ class _LoginScreenState extends State<LoginScreen> {
           Checkbox(
             value: _agreedToTerms,
             activeColor: AppColors.point,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(5),
+            ),
             onChanged: (value) =>
                 setState(() => _agreedToTerms = value ?? false),
           ),
@@ -891,6 +1050,41 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 見た目の部品（ほかの画面とそろえる）
+// ----------------------------------------------------------------------------
+const Color _kNavy = Color(0xFF34507A); // 見出し・名前
+const Color _kText = Color(0xFF4A5A70); // ふつうの文字
+const Color _kSubText = Color(0xFF8295AE); // うすい文字
+const List<BoxShadow> _kSoftShadow = [
+  BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
+];
+
+// 白い角丸カード（少し透けて、やわらかい影つき）
+class _WhiteCard extends StatelessWidget {
+  const _WhiteCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: _kSoftShadow,
+      ),
+      child: child,
     );
   }
 }

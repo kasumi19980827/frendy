@@ -871,11 +871,13 @@ class _MessageScreenState extends State<MessageScreen> {
                                 ),
                               ),
                             ),
+                            // 💡 未読の数は、時刻のちょうど真下に出す（LINEのような位置）
+                            //    右の「⋮」メニューの幅（30）だけ左に寄せて、時刻とそろえる
                             if (room.unreadCount > 0)
                               Container(
                                 margin: const EdgeInsets.only(
                                   left: 8,
-                                  right: 6,
+                                  right: 30,
                                 ),
                                 constraints: const BoxConstraints(
                                   minWidth: 20,

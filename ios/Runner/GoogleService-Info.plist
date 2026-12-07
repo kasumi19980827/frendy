@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CLIENT_ID</key>
+	<string>982968813521-dusfl98slkhc8r00eluai4v9vff4984e.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.982968813521-dusfl98slkhc8r00eluai4v9vff4984e</string>
 	<key>API_KEY</key>
 	<string>AIzaSyDMtF2zQhKZ4V3IW5qj8zaGJqvUFTXuGZs</string>
 	<key>GCM_SENDER_ID</key>
@@ -9,7 +13,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.example.matchingApp</string>
+	<string>com.frendyapp.frendy</string>
 	<key>PROJECT_ID</key>
 	<string>frendy-app-project</string>
 	<key>STORAGE_BUCKET</key>
@@ -25,6 +29,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:982968813521:ios:5bbfc39ca6fdede148c2f0</string>
+	<string>1:982968813521:ios:5508593089150bf948c2f0</string>
 </dict>
 </plist>

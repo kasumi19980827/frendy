@@ -12,7 +12,12 @@
           "package_name": "com.example.matching_app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "982968813521-f5fvh06qsguh31p3bhjvdb8atcktji99.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDdAYvSFl_qGyi4reCsYcR68cUzyhhrh_4"
@@ -20,7 +25,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "982968813521-f5fvh06qsguh31p3bhjvdb8atcktji99.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "982968813521-d13g927ltrui44d8s79fk6ogl7ft5n3o.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.matchingApp"
+              }
+            }
+          ]
         }
       }
     }

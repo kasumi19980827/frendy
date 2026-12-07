@@ -26,7 +26,7 @@ class _TokushohoItem {
 }
 
 const List<_TokushohoItem> _items = [
-  _TokushohoItem('販売事業者', 'Frendy運営事務局\n※ 事業者の氏名は、請求があれば遅滞なく開示します。'),
+  _TokushohoItem('販売事業者', 'frendy運営事務局\n※ 事業者の氏名は、請求があれば遅滞なく開示します。'),
   _TokushohoItem('運営統括責任者', '請求があれば遅滞なく開示します。'),
   _TokushohoItem('所在地', '愛知県蒲郡市'),
   _TokushohoItem(
@@ -36,8 +36,8 @@ const List<_TokushohoItem> _items = [
   _TokushohoItem('メールアドレス', _kSupportEmail),
   _TokushohoItem(
     '販売価格（すべて税込）',
-    'ライトプラン：月額250円\n'
-        'プレミアムプラン：月額480円\n'
+    'ライトプラン：月額300円\n'
+        'プレミアムプラン：月額500円\n'
         '※ 各ストアの表示価格が優先されます。',
   ),
   _TokushohoItem('販売価格以外の必要料金', 'インターネット接続にかかる通信料はお客様のご負担となります。'),

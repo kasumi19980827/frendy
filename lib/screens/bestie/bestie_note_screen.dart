@@ -1,11 +1,14 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:matching_app/constants/app_colors.dart';
 import 'package:matching_app/screens/bestie/bestie_screen.dart';
@@ -94,6 +97,24 @@ List<_Photo> _photosOf(Map<String, dynamic> day, String uid) {
     ));
   }
   return result;
+}
+
+// 🔒 写真の「撮影場所（GPS）」「機種」などの情報（EXIF）を消して、JPEG に作り直す。
+//    スマホの写真には撮った場所が入っていることがあり、そのまま渡すと
+//    相手に自宅などの場所がわかってしまう。向きだけは画像に反映してから消す。
+//    重い処理なので、compute で別の処理として動かす（画面が固まらないように）
+Uint8List? _reencodeWithoutMetadata(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) return null;
+  final oriented = img.bakeOrientation(decoded);
+  oriented.exif = img.ExifData();
+  return Uint8List.fromList(img.encodeJpg(oriented, quality: 85));
+}
+
+// 端末に残った一時ファイルを消す（失敗しても気にしない）
+void _deleteQuietly(File? file) {
+  if (file == null) return;
+  file.delete().catchError((Object _) => file);
 }
 
 Timestamp? _readAtOf(Map<String, dynamic> day, String uid) {
@@ -203,6 +224,8 @@ class _BestieNoteScreenState extends State<BestieNoteScreen> {
   // ==========================================================================
   Future<void> _pickAndUpload() async {
     if (_uploading) return;
+    File? picked0;
+    File? clean;
     // 💡 日付が変わっていたら、サーバーの「きょう」とずれるので開き直してもらう
     if (_dateKey(_jstNow()) != _dateKey(_today)) {
       _toast('日付が変わりました。ノートを開き直してください');
@@ -216,13 +239,30 @@ class _BestieNoteScreenState extends State<BestieNoteScreen> {
         maxHeight: 1600,
       );
       if (picked == null) return;
-      final file = File(picked.path);
-      if (await file.length() > _kMaxImageBytes) {
-        _toast('ファイルサイズが大きすぎます（上限8MB）', isError: true);
+      picked0 = File(picked.path);
+      if (await picked0.length() > _kMaxImageBytes * 3) {
+        _toast('ファイルサイズが大きすぎます', isError: true);
         return;
       }
       if (!mounted) return;
       setState(() => _uploading = true);
+
+      // 🔒 撮影場所などの情報を消した JPEG を作る（作れない写真はのせない）
+      final cleaned = await compute(
+        _reencodeWithoutMetadata,
+        await picked0.readAsBytes(),
+      );
+      if (cleaned == null) {
+        _toast('この写真は使えません。別の写真を選んでください', isError: true);
+        return;
+      }
+      if (cleaned.length > _kMaxImageBytes) {
+        _toast('ファイルサイズが大きすぎます（上限8MB）', isError: true);
+        return;
+      }
+      clean = File('${picked.path}_clean.jpg');
+      await clean.writeAsBytes(cleaned, flush: true);
+      final File file = clean;
 
       // ① Storage に保存
       final path =
@@ -247,9 +287,12 @@ class _BestieNoteScreenState extends State<BestieNoteScreen> {
       debugPrint('写真のアップロードエラー: ${e.code} ${e.message}');
       _toast('写真をアップロードできませんでした', isError: true);
     } catch (e) {
-      debugPrint('写真のアップロードエラー: $e');
+      debugPrint('写真のアップロードエラー: ${e.runtimeType}');
       _toast('写真をアップロードできませんでした', isError: true);
     } finally {
+      // 🔒 端末に残る一時ファイル（元の写真・作り直した写真）を消す
+      _deleteQuietly(picked0);
+      _deleteQuietly(clean);
       if (mounted) setState(() => _uploading = false);
     }
   }
