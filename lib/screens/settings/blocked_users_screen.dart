@@ -20,6 +20,9 @@ const Duration _kNetworkTimeout = Duration(seconds: 20);
 const int _kWhereInLimit = 30;
 const int _kMaxBlocksShown = 300; // ブロック数が極端に多い場合でも読み込みすぎない
 const String _kFunctionsRegion = 'asia-northeast1';
+// 🔒 表示してよいアイコンは「Frendy の Storage の user_images フォルダ」の画像だけ
+const String _kOwnImagePrefix =
+    'https://firebasestorage.googleapis.com/v0/b/frendy-app-project.firebasestorage.app/o/user_images%2F';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 
@@ -171,7 +174,7 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
                 images is List && images.isNotEmpty && images.first is String
                 ? images.first as String
                 : '';
-            if (!url.startsWith('https://')) url = '';
+            if (!url.startsWith(_kOwnImagePrefix)) url = '';
             final rawName = d['name'];
             _profiles[doc.id] = _BlockedUser(
               id: doc.id,

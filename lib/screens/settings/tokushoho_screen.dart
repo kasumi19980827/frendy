@@ -28,7 +28,7 @@ class _TokushohoItem {
 const List<_TokushohoItem> _items = [
   _TokushohoItem('販売事業者', 'frendy運営事務局\n※ 事業者の氏名は、請求があれば遅滞なく開示します。'),
   _TokushohoItem('運営統括責任者', '請求があれば遅滞なく開示します。'),
-  _TokushohoItem('所在地', '愛知県蒲郡市'),
+  _TokushohoItem('所在地', '愛知県蒲郡市\n※ 番地などの詳しい住所は、請求があれば遅滞なく開示します。'),
   _TokushohoItem(
     '電話番号',
     '請求があれば遅滞なく開示します。\nお問い合わせは、下記のメールアドレスまたはアプリ内「ヘルプ・お問い合わせ」よりお願いいたします。',

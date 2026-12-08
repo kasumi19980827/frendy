@@ -300,14 +300,18 @@ export const onUserProfileModeration = onDocumentWritten("users/{uid}", async (e
 
   // 💡 変わった項目だけ確認する（ログイン時刻の更新などでは何もしない）
   const hits: Record<string, { strong: string[]; soft: string[]; text: string }> = {};
-  const fields = [...PROFILE_TEXT_FIELDS, "tags"];
+  const fields = [...PROFILE_TEXT_FIELDS, "tags", "values"];
   for (const f of fields) {
     const raw = after.get(f);
     const prev = before?.exists ? before.get(f) : undefined;
     if (JSON.stringify(raw) === JSON.stringify(prev)) continue;
+    // 💡 タグ（リスト）・価値観シート（{質問: 答え}）も文字にして確認する
     const text = Array.isArray(raw)
       ? raw.filter((t) => typeof t === "string").join(" ")
-      : typeof raw === "string" ? raw : "";
+      : raw && typeof raw === "object"
+        ? Object.entries(raw as Record<string, unknown>)
+            .map(([k, v]) => `${k} ${typeof v === "string" ? v : ""}`).join(" ")
+        : typeof raw === "string" ? raw : "";
     if (!text) continue;
     const strong = findWords(text, NG_STRONG_N, NG_STRONG);
     const soft = findWords(text, NG_SOFT_N, NG_SOFT);

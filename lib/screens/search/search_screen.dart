@@ -81,11 +81,17 @@ int _ageOf(Map<String, dynamic> d) {
 List<String> _stringList(dynamic v) =>
     v is List ? v.whereType<String>().toList() : const [];
 
+// 🔒 表示してよい画像は「Frendy の Storage の user_images フォルダ」の画像だけ。
+//    ルールで制限する前に保存された古いデータに、外部サーバーのURLが入っていても、
+//    そのサーバーに見た人の IP アドレスなどが送られないようにする
+const String _kOwnImagePrefix =
+    'https://firebasestorage.googleapis.com/v0/b/frendy-app-project.firebasestorage.app/o/user_images%2F';
+
 String? _firstImageUrl(Map<String, dynamic> d) {
   final urls = d['imageUrls'];
   if (urls is! List || urls.isEmpty) return null;
   final first = urls.first;
-  return first is String && first.startsWith('https://') ? first : null;
+  return first is String && first.startsWith(_kOwnImagePrefix) ? first : null;
 }
 
 List<String> _splitToKeywords(String text) {
@@ -419,7 +425,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final name = _str(d, 'name');
     if (name.isEmpty || name == '名前未設定' || name == 'ユーザー') return '名前が未設定';
     if (_ageOf(d) <= 0) return '年齢が未設定';
-    if (_firstImageUrl(d) == null) return '写真がない（または https 以外のURL）';
+    if (_firstImageUrl(d) == null) return '写真がない（または Frendy 以外の画像URL）';
     if (_str(d, 'hobby').isEmpty) return '「好きなこと」が未入力';
     return null;
   }
@@ -1420,8 +1426,9 @@ class _SearchScreenState extends State<SearchScreen> {
                           onSelected: (val) {
                             setSheetState(() {
                               if (val) {
-                                if (!_selectedTags.contains(tag))
+                                if (!_selectedTags.contains(tag)) {
                                   _selectedTags.add(tag);
+                                }
                               } else {
                                 _selectedTags.remove(tag);
                               }

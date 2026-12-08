@@ -34,6 +34,15 @@ const bool kShowBoard = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 🔒 リリース版では debugPrint を何も出さないようにする。
+  //    debugPrint はリリース版でも端末のログに出てしまい、
+  //    エラーの中身（ユーザーIDやデータの場所など）が、パソコンにつないだ
+  //    ツールなどから見えてしまうことがあるため
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
+
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   // 💡 App Check：Firebase の各サービスを使う前に有効化する。

@@ -86,6 +86,12 @@ const List<BoxShadow> _kSoftShadow = [
   BoxShadow(color: Color(0x1A5B8FCF), blurRadius: 14, offset: Offset(0, 5)),
 ];
 
+// 🔒 表示してよいアイコンは「Frendy の Storage の user_images フォルダ」の画像だけ。
+//    古いデータに外部サーバーのURLが残っていても、見た人の IP アドレスなどが
+//    そのサーバーに送られないようにする
+const String _kOwnImagePrefix =
+    'https://firebasestorage.googleapis.com/v0/b/frendy-app-project.firebasestorage.app/o/user_images%2F';
+
 bool _isNameInvalid(String name) =>
     name.trim().isEmpty || name.trim() == '名前未設定';
 
@@ -107,7 +113,7 @@ class _Peer {
     } else if (images is List && images.isNotEmpty && images.first is String) {
       url = images.first as String;
     }
-    if (!url.startsWith('https://')) url = '';
+    if (!url.startsWith(_kOwnImagePrefix)) url = '';
 
     final rawName = d['name'];
     return _Peer(
@@ -926,8 +932,9 @@ class _MessageScreenState extends State<MessageScreen> {
     final diff = today.difference(day).inDays;
     if (diff == 0) return '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
     if (diff == 1) return '昨日';
-    if (diff < 7)
+    if (diff < 7) {
       return '${const ['月', '火', '水', '木', '金', '土', '日'][d.weekday - 1]}曜日';
+    }
     if (d.year == now.year) return '${d.month}/${d.day}';
     return '${d.year}/${d.month}/${d.day}';
   }
@@ -1366,7 +1373,7 @@ class _ReportDialogState extends State<_ReportDialog> {
       setState(() {
         _submitting = false;
         _error = e.code == 'permission-denied'
-            ? 'このユーザーは既に通報済みです。'
+            ? 'このユーザーは既に通報済みか、今は通報できません。'
             : '通報の送信に失敗しました。もう一度お試しください。';
       });
     } catch (e) {

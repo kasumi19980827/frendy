@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:matching_app/constants/app_colors.dart';
@@ -30,6 +32,23 @@ const List<String> kFavoriteCategories = [
   '動物',
   'その他',
 ];
+
+// 🔒 写真の「撮影場所（GPS）」「機種」などの情報（EXIF）を消して、JPEG に作り直す。
+//    プロフィール写真はログインしている全員が見られるので、
+//    そのままだと自宅などの場所がわかってしまうおそれがある。
+//    向きだけは画像に反映してから消す（compute で別の処理として動かす）
+Uint8List? _reencodeWithoutMetadata(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) return null;
+  final oriented = img.bakeOrientation(decoded);
+  oriented.exif = img.ExifData();
+  return Uint8List.fromList(img.encodeJpg(oriented, quality: 85));
+}
+
+// 端末に残った一時ファイルを消す（失敗しても気にしない）
+void _deleteQuietly(File file) {
+  file.delete().catchError((Object _) => file);
+}
 
 class ProfileSetupScreen extends StatefulWidget {
   const ProfileSetupScreen({super.key});
@@ -61,6 +80,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   // 💡 ユーザーが削除した既存画像のURL。保存成功後にStorageから実削除するために追跡する
   final List<String> _removedImageUrls = [];
+
+  // 🔒 端末に作った一時ファイル（保存後・画面を閉じたときに消す）
+  final List<File> _tempFiles = [];
 
   bool _isLoading = false;
   String _selectedGender = '男性';
@@ -182,8 +204,28 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
       if (pickedFile == null) return;
 
-      final File file = File(pickedFile.path);
-      final int fileSize = await file.length();
+      // 🔒 撮影場所などの情報を消した JPEG を作り直す（作れない写真は使わない）
+      final File original = File(pickedFile.path);
+      final Uint8List? cleaned = await compute(
+        _reencodeWithoutMetadata,
+        await original.readAsBytes(),
+      );
+      _deleteQuietly(original);
+      if (cleaned == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('この写真は使えません。別の写真を選んでください。'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
+        return;
+      }
+      final File file = File('${pickedFile.path}_clean.jpg');
+      await file.writeAsBytes(cleaned, flush: true);
+      _tempFiles.add(file);
+      final int fileSize = cleaned.length;
 
       if (fileSize > _maxImageFileSizeBytes) {
         if (mounted) {
@@ -257,12 +299,17 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
 
     // 画像は最低1枚
-    if (_displayImages.every((img) => img == null)) {
+    if (_displayImages.every((item) => item == null)) {
       return _showError('写真を1枚以上設定してください');
     }
 
     if (_idealFriendController.text.trim().isEmpty) {
       return _showError('どんな友達が欲しいか教えてください');
+    }
+
+    // 🔒 タグは100個まで（ルールでも同じ上限にしている）
+    if (_selectedTags.length > 100) {
+      return _showError('タグは100個までにしてください');
     }
 
     return true;
@@ -398,6 +445,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         unawaited(_bestEffortDeleteByUrl(url));
       }
       _removedImageUrls.clear();
+      // 🔒 アップロードが終わった一時ファイルを消す
+      for (final f in _tempFiles) {
+        _deleteQuietly(f);
+      }
+      _tempFiles.clear();
 
       if (!mounted) return;
       setState(() {
@@ -1018,6 +1070,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   void dispose() {
+    // 🔒 保存しなかった写真の一時ファイルも消す
+    for (final f in _tempFiles) {
+      _deleteQuietly(f);
+    }
     _nameController.dispose();
     _bioController.dispose();
     _ageController.dispose();
